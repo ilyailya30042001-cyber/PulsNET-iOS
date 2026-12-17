@@ -22,8 +22,8 @@ VPN в этой версии ещё нет: он будет следующим �
 
 Каждый push в ветку `main` собирает приложение на облачном Mac GitHub.
 
-1. Откройте репозиторий на GitHub → вкладка **Actions** → последний запуск **iOS build** (зелёная галочка).
-2. Внизу, в разделе **Artifacts**, скачайте **PulsNET-unsigned-ipa** (внутри `PulsNET-unsigned.ipa`).
+1. Откройте репозиторий на GitHub → справа **Releases** → **latest** и скачайте `PulsNET-iOS-<номер>-unsigned.ipa`.
+   (То же самое лежит во вкладке **Actions** → последний запуск **iOS build** → **Artifacts**.)
 3. Поставьте `.ipa` на iPhone одной из программ, которые подписывают приложение вашим Apple ID:
    - **Sideloadly** (sideloadly.io, Mac и Windows): подключите iPhone кабелем, перетащите `.ipa` в окно, введите Apple ID, нажмите **Start**;
    - **AltStore** (altstore.io): установите AltServer на компьютер и AltStore на iPhone, затем в AltStore → **My Apps** → **+** выберите `.ipa`.
@@ -38,7 +38,7 @@ VPN в этой версии ещё нет: он будет следующим �
 
 ### 1. Подготовить проект
 
-Проще всего скачать готовый проект: Actions → последний запуск → **PulsNET-xcode-project**. Распакуйте и откройте `PulsNET.xcodeproj` — переходите к шагу 2.
+Проще всего скачать готовый проект: **Releases → latest → PulsNET-xcode-project.zip**. Распакуйте и откройте `PulsNET.xcodeproj` — переходите к шагу 2.
 
 Или сгенерировать проект из исходников:
 

@@ -2,6 +2,7 @@
 # Результат (вкладка Actions → запуск → Artifacts):
 #   PulsNET-unsigned-ipa — неподписанный .ipa для установки через Sideloadly / AltStore;
 #   PulsNET-xcode-project — готовый проект Xcode (открыть PulsNET.xcodeproj на Mac).
+# Те же файлы выкладываются в Releases → «latest».
 name: iOS build
 
 on:
@@ -9,6 +10,9 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -53,3 +57,15 @@ jobs:
         with:
           name: PulsNET-xcode-project
           path: out/PulsNET-xcode-project.zip
+
+      - name: Выложить в Releases (последняя сборка)
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp out/PulsNET-unsigned.ipa "out/PulsNET-iOS-${{ github.run_number }}-unsigned.ipa"
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest --title "PulsNET iOS — последняя сборка (${{ github.run_number }})" \
+            --notes "Неподписанный .ipa: установите через Sideloadly или AltStore (см. README). Проект Xcode — в архиве." \
+            --target "${{ github.sha }}" --latest \
+            "out/PulsNET-iOS-${{ github.run_number }}-unsigned.ipa" out/PulsNET-xcode-project.zip
