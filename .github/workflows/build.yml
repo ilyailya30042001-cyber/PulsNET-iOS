@@ -27,16 +27,15 @@ jobs:
 
       - name: Сборка (без подписи)
         run: |
-          set -o pipefail
+          status=0
           xcodebuild -project PulsNET.xcodeproj -target PulsNET -configuration Release \
             -sdk iphoneos SYMROOT="$PWD/build" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            build | tee build.log | grep -E "error:|warning: .*PulsNET/|BUILD (SUCCEEDED|FAILED)" || true
-          test -d build/Release-iphoneos/PulsNET.app
-
-      - name: Ошибки компиляции
-        if: failure()
-        run: grep -E "error:" build.log | head -100 || true
+            build > build.log 2>&1 || status=$?
+          grep -E "warning: .*/PulsNET/" build.log | sort -u | head -60 || true
+          grep -E "error:" build.log | sort -u | head -100 || true
+          grep -E "\*\* BUILD (SUCCEEDED|FAILED) \*\*" build.log || true
+          exit $status
 
       - name: Упаковка .ipa
         run: |

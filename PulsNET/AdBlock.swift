@@ -26,7 +26,7 @@ final class AdBlock {
     func load() async {
         if list != nil { return }
         let store: WKContentRuleListStore = WKContentRuleListStore.default()
-        if let cached = try? await store.lookUpContentRuleList(forIdentifier: identifier) as WKContentRuleList? {
+        if let cached = await lookUp(store) {
             list = cached
             refreshControllers()
             return
@@ -40,6 +40,16 @@ final class AdBlock {
             }
         } catch {
             print("PulsNET: правила блокировки не скомпилированы: \(error)")
+        }
+    }
+
+    /// готовые (уже скомпилированные) правила из кэша WebKit
+    private func lookUp(_ store: WKContentRuleListStore) async -> WKContentRuleList? {
+        let id = identifier
+        return await withCheckedContinuation { (cont: CheckedContinuation<WKContentRuleList?, Never>) in
+            store.lookUpContentRuleList(forIdentifier: id) { list, _ in
+                cont.resume(returning: list)
+            }
         }
     }
 
