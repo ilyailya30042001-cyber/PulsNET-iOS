@@ -1,0 +1,219 @@
+import SwiftUI
+import UIKit
+
+enum SearchEngine: String, Codable, CaseIterable, Identifiable {
+    case google, yandex, duckduckgo, bing
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .google: return "Google"
+        case .yandex: return "Яндекс"
+        case .duckduckgo: return "DuckDuckGo"
+        case .bing: return "Bing"
+        }
+    }
+
+    func url(for query: String) -> URL? {
+        let base: String
+        switch self {
+        case .google: base = "https://www.google.com/search"
+        case .yandex: base = "https://yandex.ru/search/"
+        case .duckduckgo: base = "https://duckduckgo.com/"
+        case .bing: base = "https://www.bing.com/search"
+        }
+        var c = URLComponents(string: base)
+        c?.queryItems = [URLQueryItem(name: (self == .yandex ? "text" : "q"), value: query)]
+        return c?.url
+    }
+}
+
+enum ThemeMode: String, Codable, CaseIterable, Identifiable {
+    case system, light, dark
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .system: return "Как в системе"
+        case .light: return "Светлая"
+        case .dark: return "Тёмная"
+        }
+    }
+
+    var scheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+}
+
+/// Настройки. Каждое поле читается через decodeIfPresent: новые поля в следующих версиях не ломают старые настройки.
+struct Prefs: Codable, Equatable {
+    var searchEngine: SearchEngine = .google
+    var theme: ThemeMode = .system
+    var crmURL: String = ""
+    var wallpaperOn: Bool = false
+    var wallpaperDim: Bool = true
+    var showClock: Bool = true
+    var showWeather: Bool = true
+    var showCurrency: Bool = true
+    var showNote: Bool = false
+    var noteText: String = ""
+    var weatherCity: String = "Москва"
+    var weatherLat: Double = 55.7558
+    var weatherLon: Double = 37.6173
+    var showFavorites: Bool = true
+    var adBlock: Bool = true
+    var lockEnabled: Bool = false
+    var session: [String] = []
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = Prefs()
+        searchEngine = (try? c.decodeIfPresent(SearchEngine.self, forKey: .searchEngine)) ?? d.searchEngine
+        theme = (try? c.decodeIfPresent(ThemeMode.self, forKey: .theme)) ?? d.theme
+        crmURL = (try? c.decodeIfPresent(String.self, forKey: .crmURL)) ?? d.crmURL
+        wallpaperOn = (try? c.decodeIfPresent(Bool.self, forKey: .wallpaperOn)) ?? d.wallpaperOn
+        wallpaperDim = (try? c.decodeIfPresent(Bool.self, forKey: .wallpaperDim)) ?? d.wallpaperDim
+        showClock = (try? c.decodeIfPresent(Bool.self, forKey: .showClock)) ?? d.showClock
+        showWeather = (try? c.decodeIfPresent(Bool.self, forKey: .showWeather)) ?? d.showWeather
+        showCurrency = (try? c.decodeIfPresent(Bool.self, forKey: .showCurrency)) ?? d.showCurrency
+        showNote = (try? c.decodeIfPresent(Bool.self, forKey: .showNote)) ?? d.showNote
+        noteText = (try? c.decodeIfPresent(String.self, forKey: .noteText)) ?? d.noteText
+        weatherCity = (try? c.decodeIfPresent(String.self, forKey: .weatherCity)) ?? d.weatherCity
+        weatherLat = (try? c.decodeIfPresent(Double.self, forKey: .weatherLat)) ?? d.weatherLat
+        weatherLon = (try? c.decodeIfPresent(Double.self, forKey: .weatherLon)) ?? d.weatherLon
+        showFavorites = (try? c.decodeIfPresent(Bool.self, forKey: .showFavorites)) ?? d.showFavorites
+        adBlock = (try? c.decodeIfPresent(Bool.self, forKey: .adBlock)) ?? d.adBlock
+        lockEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .lockEnabled)) ?? d.lockEnabled
+        session = (try? c.decodeIfPresent([String].self, forKey: .session)) ?? d.session
+    }
+}
+
+struct Bookmark: Codable, Identifiable, Hashable {
+    var id = UUID()
+    var title: String
+    var url: String
+}
+
+struct HistoryItem: Codable, Identifiable, Hashable {
+    var id = UUID()
+    var title: String
+    var url: String
+    var date: Date
+}
+
+/// Хранилище: настройки, закладки, история, фоновая картинка. Всё лежит в папке приложения на телефоне.
+@MainActor
+final class Store: ObservableObject {
+    @Published var prefs: Prefs { didSet { if prefs != oldValue { savePrefs() } } }
+    @Published var bookmarks: [Bookmark] { didSet { save(bookmarks, "bookmarks.json") } }
+    @Published var history: [HistoryItem] { didSet { save(history, "history.json") } }
+    @Published private(set) var wallpaper: UIImage?
+
+    private static let prefsKey = "pulsnet.prefs"
+
+    init() {
+        if let data = UserDefaults.standard.data(forKey: Self.prefsKey),
+           let p = try? JSONDecoder().decode(Prefs.self, from: data) {
+            prefs = p
+        } else {
+            prefs = Prefs()
+        }
+        bookmarks = Self.load([Bookmark].self, "bookmarks.json") ?? []
+        history = Self.load([HistoryItem].self, "history.json") ?? []
+        if let data = try? Data(contentsOf: Self.fileURL("wallpaper.jpg")) {
+            wallpaper = UIImage(data: data)
+        }
+    }
+
+    // MARK: закладки и история
+
+    func isBookmarked(_ url: URL?) -> Bool {
+        guard let s = url?.absoluteString else { return false }
+        return bookmarks.contains { $0.url == s }
+    }
+
+    func toggleBookmark(title: String, url: URL) {
+        let s = url.absoluteString
+        if let i = bookmarks.firstIndex(where: { $0.url == s }) {
+            bookmarks.remove(at: i)
+        } else {
+            bookmarks.insert(Bookmark(title: title.isEmpty ? (url.host ?? s) : title, url: s), at: 0)
+        }
+    }
+
+    func addHistory(title: String, url: URL) {
+        let s = url.absoluteString
+        if let first = history.first, first.url == s {
+            history[0].title = title.isEmpty ? first.title : title
+            history[0].date = Date()
+            return
+        }
+        history.insert(HistoryItem(title: title.isEmpty ? (url.host ?? s) : title, url: s, date: Date()), at: 0)
+        if history.count > 1000 { history.removeLast(history.count - 1000) }
+    }
+
+    // MARK: фон стартовой страницы
+
+    func setWallpaper(_ data: Data) {
+        guard let img = UIImage(data: data) else { return }
+        let scaled = img.scaledDown(maxSide: 2200)
+        if let jpeg = scaled.jpegData(compressionQuality: 0.85) {
+            try? jpeg.write(to: Self.fileURL("wallpaper.jpg"), options: .atomic)
+        }
+        wallpaper = scaled
+        prefs.wallpaperOn = true
+    }
+
+    func clearWallpaper() {
+        try? FileManager.default.removeItem(at: Self.fileURL("wallpaper.jpg"))
+        wallpaper = nil
+        prefs.wallpaperOn = false
+    }
+
+    // MARK: файлы
+
+    private func savePrefs() {
+        if let data = try? JSONEncoder().encode(prefs) {
+            UserDefaults.standard.set(data, forKey: Self.prefsKey)
+        }
+    }
+
+    private func save<T: Encodable>(_ value: T, _ name: String) {
+        if let data = try? JSONEncoder().encode(value) {
+            try? data.write(to: Self.fileURL(name), options: .atomic)
+        }
+    }
+
+    private static func load<T: Decodable>(_ type: T.Type, _ name: String) -> T? {
+        guard let data = try? Data(contentsOf: fileURL(name)) else { return nil }
+        return try? JSONDecoder().decode(type, from: data)
+    }
+
+    static func fileURL(_ name: String) -> URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent(name)
+    }
+}
+
+extension UIImage {
+    func scaledDown(maxSide: CGFloat) -> UIImage {
+        let longest = max(size.width, size.height)
+        guard longest > maxSide else { return self }
+        let k = maxSide / longest
+        let newSize = CGSize(width: (size.width * k).rounded(), height: (size.height * k).rounded())
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: newSize, format: format).image { _ in
+            draw(in: CGRect(origin: .zero, size: newSize))
+        }
+    }
+}

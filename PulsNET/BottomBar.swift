@@ -1,0 +1,262 @@
+import SwiftUI
+
+/// Нижняя «стеклянная» панель: Назад · адресная капсула · вкладки · меню.
+struct BottomBar: View {
+    @ObservedObject var tab: BrowserTab
+    @EnvironmentObject var browser: Browser
+    @EnvironmentObject var store: Store
+    @FocusState private var focused: Bool
+    @State private var text = ""
+
+    private let side: CGFloat = 48
+
+    var body: some View {
+        VStack(spacing: 8) {
+            if browser.editing && !suggestions.isEmpty {
+                suggestionList
+            }
+            HStack(spacing: 10) {
+                if !browser.editing {
+                    roundButton("chevron.backward") { tab.goBack() }
+                        .disabled(!tab.canGoBackOrHome)
+                        .opacity(tab.canGoBackOrHome ? 1 : 0.4)
+                }
+                address
+                if browser.editing {
+                    Button("Отмена") {
+                        focused = false
+                        browser.editing = false
+                    }
+                    .font(.body.weight(.medium))
+                } else {
+                    tabsButton
+                    menu
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 6)
+        .padding(.bottom, 6)
+        .animation(.spring(response: 0.35, dampingFraction: 0.86), value: browser.editing)
+        .onChange(of: focused) { _, isFocused in
+            if !isFocused { browser.editing = false }
+        }
+    }
+
+    // MARK: адресная строка
+
+    private var address: some View {
+        HStack(spacing: 8) {
+            if browser.editing {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                TextField("Поиск или адрес сайта", text: $text)
+                    .focused($focused)
+                    .keyboardType(.webSearch)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.go)
+                    .onSubmit { browser.go(text) }
+                    .onAppear { focused = true }
+                if !text.isEmpty {
+                    Button {
+                        text = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            } else {
+                Button(action: startEditing) {
+                    HStack(spacing: 6) {
+                        if tab.isPrivate {
+                            Image(systemName: "eye.slash").font(.footnote.weight(.semibold))
+                        }
+                        if !tab.showsStart && tab.url?.scheme == "https" {
+                            Image(systemName: "lock.fill").font(.caption2).foregroundStyle(.secondary)
+                        }
+                        Text(tab.showsStart ? "Поиск или адрес" : tab.displayHost)
+                            .lineLimit(1)
+                            .foregroundStyle(tab.showsStart ? .secondary : .primary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: side)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                if !tab.showsStart {
+                    Button {
+                        if tab.isLoading { tab.stop() } else { tab.reload() }
+                    } label: {
+                        Image(systemName: tab.isLoading ? "xmark" : "arrow.clockwise")
+                            .font(.system(size: 15, weight: .semibold))
+                            .frame(width: 28, height: side)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(height: side)
+        .frame(maxWidth: .infinity)
+        .overlay(alignment: .bottom) { progressLine }
+        .glass(Capsule(), interactive: false)
+    }
+
+    @ViewBuilder
+    private var progressLine: some View {
+        if tab.isLoading && !tab.showsStart {
+            GeometryReader { g in
+                Capsule()
+                    .fill(Color.accentColor)
+                    .frame(width: max(10, g.size.width * tab.progress), height: 2.5)
+            }
+            .frame(height: 2.5)
+            .padding(.horizontal, 22)
+            .padding(.bottom, 4)
+            .allowsHitTesting(false)
+        }
+    }
+
+    private func startEditing() {
+        text = tab.showsStart ? "" : (tab.url?.absoluteString ?? "")
+        browser.editing = true
+    }
+
+    // MARK: подсказки из закладок и истории
+
+    private var suggestions: [(title: String, url: String)] {
+        let q = text.trimmingCharacters(in: .whitespaces).lowercased()
+        guard q.count >= 2 else { return [] }
+        var seen = Set<String>()
+        var out: [(title: String, url: String)] = []
+        let all = store.bookmarks.map { ($0.title, $0.url) } + store.history.map { ($0.title, $0.url) }
+        for (title, url) in all where !seen.contains(url) {
+            if title.lowercased().contains(q) || url.lowercased().contains(q) {
+                seen.insert(url)
+                out.append((title, url))
+                if out.count == 5 { break }
+            }
+        }
+        return out
+    }
+
+    private var suggestionList: some View {
+        VStack(spacing: 0) {
+            ForEach(suggestions, id: \.url) { s in
+                Button {
+                    browser.go(s.url)
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "clock.arrow.circlepath").foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(s.title).lineLimit(1)
+                            Text(URL(string: s.url)?.host ?? s.url)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .glass(RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false)
+    }
+
+    // MARK: кнопки
+
+    private func roundButton(_ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 18, weight: .semibold))
+                .frame(width: side, height: side)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .glass(Circle())
+    }
+
+    private var tabsButton: some View {
+        Button {
+            browser.openTabsOverview()
+        } label: {
+            Text("\(browser.tabList(isPrivate: tab.isPrivate).count)")
+                .font(.system(size: 13, weight: .bold))
+                .frame(width: 22, height: 22)
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(lineWidth: 2))
+                .frame(width: side, height: side)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .glass(Circle())
+    }
+
+    private var menu: some View {
+        Menu {
+            Button {
+                browser.newTab()
+            } label: {
+                Label("Новая вкладка", systemImage: "plus.square.on.square")
+            }
+            Button {
+                browser.newTab(isPrivate: true)
+            } label: {
+                Label("Частная вкладка", systemImage: "eye.slash")
+            }
+            Divider()
+            if !tab.showsStart, let url = tab.url {
+                Button {
+                    store.toggleBookmark(title: tab.title, url: url)
+                } label: {
+                    if store.isBookmarked(url) {
+                        Label("Убрать из закладок", systemImage: "bookmark.slash")
+                    } else {
+                        Label("В закладки", systemImage: "bookmark")
+                    }
+                }
+                ShareLink(item: url) {
+                    Label("Поделиться", systemImage: "square.and.arrow.up")
+                }
+                Button {
+                    tab.findOnPage()
+                } label: {
+                    Label("Найти на странице", systemImage: "doc.text.magnifyingglass")
+                }
+                Divider()
+            }
+            Button {
+                browser.sheet = .bookmarks
+            } label: {
+                Label("Закладки", systemImage: "book")
+            }
+            Button {
+                browser.sheet = .history
+            } label: {
+                Label("История", systemImage: "clock")
+            }
+            Button {
+                browser.openCRM()
+            } label: {
+                Label("CRM", systemImage: "wrench.and.screwdriver")
+            }
+            Divider()
+            Button {
+                browser.sheet = .settings
+            } label: {
+                Label("Настройки", systemImage: "gearshape")
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 18, weight: .semibold))
+                .frame(width: side, height: side)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .glass(Circle())
+    }
+}

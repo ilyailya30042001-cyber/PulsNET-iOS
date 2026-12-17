@@ -1,0 +1,56 @@
+# Сборка PulsNET для iOS на облачном Mac GitHub.
+# Результат (вкладка Actions → запуск → Artifacts):
+#   PulsNET-unsigned-ipa — неподписанный .ipa для установки через Sideloadly / AltStore;
+#   PulsNET-xcode-project — готовый проект Xcode (открыть PulsNET.xcodeproj на Mac).
+name: iOS build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Версия Xcode
+        run: xcodebuild -version
+
+      - name: XcodeGen
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Сборка (без подписи)
+        run: |
+          set -o pipefail
+          xcodebuild -project PulsNET.xcodeproj -target PulsNET -configuration Release \
+            -sdk iphoneos SYMROOT="$PWD/build" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build | tee build.log | grep -E "error:|warning: .*PulsNET/|BUILD (SUCCEEDED|FAILED)" || true
+          test -d build/Release-iphoneos/PulsNET.app
+
+      - name: Ошибки компиляции
+        if: failure()
+        run: grep -E "error:" build.log | head -100 || true
+
+      - name: Упаковка .ipa
+        run: |
+          mkdir -p out/Payload
+          cp -R build/Release-iphoneos/PulsNET.app out/Payload/
+          (cd out && zip -qry PulsNET-unsigned.ipa Payload)
+          zip -qry out/PulsNET-xcode-project.zip PulsNET PulsNET.xcodeproj project.yml README.md
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PulsNET-unsigned-ipa
+          path: out/PulsNET-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PulsNET-xcode-project
+          path: out/PulsNET-xcode-project.zip
