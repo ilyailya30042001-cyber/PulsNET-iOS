@@ -8,8 +8,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "1.1"
+    CURRENT_PROJECT_VERSION: "2"
     CODE_SIGN_STYLE: Automatic
 targets:
   PulsNET:
@@ -18,6 +18,10 @@ targets:
     scheme: {}
     sources:
       - path: PulsNET
+    # ядро VPN (Xray), собирается в CI из XTLS/libXray, см. .github/workflows/build.yml
+    dependencies:
+      - framework: Frameworks/LibXray.xcframework
+        embed: false
     info:
       path: PulsNET/Info.plist
       properties:
@@ -37,7 +41,7 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        NSFaceIDUsageDescription: Вход в PulsNET по Face ID
+        NSFaceIDUsageDescription: Вход в PulsNET и в частные вкладки по Face ID
         NSAppTransportSecurity:
           NSAllowsArbitraryLoadsInWebContent: true
         ITSAppUsesNonExemptEncryption: false
@@ -48,3 +52,5 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         INFOPLIST_KEY_CFBundleDisplayName: PulsNET
+        OTHER_LDFLAGS: "$(inherited) -lresolv"
+        ENABLE_BITCODE: NO

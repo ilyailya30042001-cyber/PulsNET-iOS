@@ -3,14 +3,22 @@ import SwiftUI
 /// Обзор вкладок: сетка карточек. Карточку можно закрыть крестиком или свайпом влево/вправо.
 struct TabsOverview: View {
     @EnvironmentObject var browser: Browser
+    @EnvironmentObject var store: Store
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.design) private var design
+    @Environment(\.colorScheme) private var scheme
     @State private var showPrivate = false
+
+    private var locked: Bool { showPrivate && browser.privateLocked }
 
     private let columns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
 
     var body: some View {
         let list = browser.tabList(isPrivate: showPrivate)
         VStack(spacing: 0) {
+            if locked {
+                PrivateLockView()
+            } else {
             ScrollView {
                 if list.isEmpty {
                     Text(showPrivate ? "Частных вкладок нет" : "Вкладок нет")
@@ -31,6 +39,7 @@ struct TabsOverview: View {
                 }
                 .padding(16)
             }
+            }
             HStack(spacing: 14) {
                 Picker("Вкладки", selection: $showPrivate) {
                     Text("Частные").tag(true)
@@ -39,11 +48,13 @@ struct TabsOverview: View {
                 .pickerStyle(.segmented)
                 .frame(maxWidth: 250)
                 Spacer()
-                Button {
-                    browser.newTab(isPrivate: showPrivate)
-                    dismiss()
-                } label: {
-                    Image(systemName: "plus").font(.title2.weight(.medium))
+                if !locked {
+                    Button {
+                        browser.newTab(isPrivate: showPrivate)
+                        dismiss()
+                    } label: {
+                        Image(systemName: "plus").font(.title2.weight(.medium))
+                    }
                 }
                 Button("Готово") { dismiss() }
                     .fontWeight(.semibold)
@@ -52,7 +63,7 @@ struct TabsOverview: View {
             .padding(.vertical, 10)
             .background(.bar)
         }
-        .background(Color(.systemGroupedBackground).ignoresSafeArea())
+        .background(design.background(scheme).ignoresSafeArea())
         .onAppear { showPrivate = browser.current?.isPrivate ?? false }
     }
 }

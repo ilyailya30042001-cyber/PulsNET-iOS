@@ -2,7 +2,7 @@ import SwiftUI
 import WebKit
 
 enum SheetKind: String, Identifiable {
-    case settings, bookmarks, history
+    case settings, bookmarks, history, vpn
     var id: String { rawValue }
 }
 
@@ -16,6 +16,18 @@ final class Browser: ObservableObject {
     @Published var showTabs = false
     @Published var editing = false
     @Published var sheet: SheetKind?
+    /// частные вкладки разблокированы до ухода приложения в фон
+    @Published var privateUnlocked = false
+
+    /// частные вкладки закрыты паролем / Face ID
+    var privateLocked: Bool {
+        store.prefs.privateLock && !store.prefs.privateHash.isEmpty && !privateUnlocked
+    }
+
+    /// уйти из заблокированных частных вкладок к обычным
+    func leavePrivate() {
+        if let t = tabList(isPrivate: false).last { select(t) } else { newTab() }
+    }
 
     init(store: Store) {
         self.store = store

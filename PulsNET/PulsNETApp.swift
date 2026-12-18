@@ -10,7 +10,7 @@ struct PulsNETApp: App {
         let s = Store()
         _store = StateObject(wrappedValue: s)
         _browser = StateObject(wrappedValue: Browser(store: s))
-        _lock = StateObject(wrappedValue: AppLock(enabled: s.prefs.lockEnabled))
+        _lock = StateObject(wrappedValue: AppLock(store: s))
     }
 
     var body: some Scene {
@@ -21,6 +21,7 @@ struct PulsNETApp: App {
                 .environmentObject(lock)
                 .environment(\.locale, Locale(identifier: "ru_RU"))
                 .task {
+                    VpnManager.shared.startIfNeeded()
                     AdBlock.shared.setEnabled(store.prefs.adBlock)
                     await AdBlock.shared.load()
                 }

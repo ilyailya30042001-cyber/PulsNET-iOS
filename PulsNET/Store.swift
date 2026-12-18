@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import CryptoKit
 
 enum SearchEngine: String, Codable, CaseIterable, Identifiable {
     case google, yandex, duckduckgo, bing
@@ -68,7 +69,19 @@ struct Prefs: Codable, Equatable {
     var weatherLon: Double = 37.6173
     var showFavorites: Bool = true
     var adBlock: Bool = true
+    /// вход по Face ID (имя поля осталось с версии 1.0)
     var lockEnabled: Bool = false
+    /// вход по паролю PulsNET (хеш с солью)
+    var lockHash: String = ""
+    var lockSalt: String = ""
+    /// включены и Face ID, и пароль: требовать оба
+    var lockBoth: Bool = false
+    var design: Design = .glass
+    /// защита частных вкладок: пароль (хеш с солью) и, по желанию, Face ID
+    var privateLock: Bool = false
+    var privateHash: String = ""
+    var privateSalt: String = ""
+    var privateFaceID: Bool = true
     var session: [String] = []
 
     init() {}
@@ -92,7 +105,45 @@ struct Prefs: Codable, Equatable {
         showFavorites = (try? c.decodeIfPresent(Bool.self, forKey: .showFavorites)) ?? d.showFavorites
         adBlock = (try? c.decodeIfPresent(Bool.self, forKey: .adBlock)) ?? d.adBlock
         lockEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .lockEnabled)) ?? d.lockEnabled
+        lockHash = (try? c.decodeIfPresent(String.self, forKey: .lockHash)) ?? d.lockHash
+        lockSalt = (try? c.decodeIfPresent(String.self, forKey: .lockSalt)) ?? d.lockSalt
+        lockBoth = (try? c.decodeIfPresent(Bool.self, forKey: .lockBoth)) ?? d.lockBoth
+        design = (try? c.decodeIfPresent(Design.self, forKey: .design)) ?? d.design
+        privateLock = (try? c.decodeIfPresent(Bool.self, forKey: .privateLock)) ?? d.privateLock
+        privateHash = (try? c.decodeIfPresent(String.self, forKey: .privateHash)) ?? d.privateHash
+        privateSalt = (try? c.decodeIfPresent(String.self, forKey: .privateSalt)) ?? d.privateSalt
+        privateFaceID = (try? c.decodeIfPresent(Bool.self, forKey: .privateFaceID)) ?? d.privateFaceID
         session = (try? c.decodeIfPresent([String].self, forKey: .session)) ?? d.session
+    }
+
+    // MARK: пароль входа
+
+    var hasLockPassword: Bool { !lockHash.isEmpty }
+    /// замок входа включён хоть одним способом
+    var appLockActive: Bool { lockEnabled || hasLockPassword }
+
+    mutating func setLockPassword(_ password: String) {
+        lockSalt = UUID().uuidString
+        lockHash = Self.hash(password, salt: lockSalt)
+    }
+
+    func checkLockPassword(_ password: String) -> Bool {
+        hasLockPassword && Self.hash(password, salt: lockSalt) == lockHash
+    }
+
+    // MARK: пароль частных вкладок
+
+    static func hash(_ password: String, salt: String) -> String {
+        SHA256.hash(data: Data((salt + password).utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    mutating func setPrivatePassword(_ password: String) {
+        privateSalt = UUID().uuidString
+        privateHash = Self.hash(password, salt: privateSalt)
+    }
+
+    func checkPrivatePassword(_ password: String) -> Bool {
+        !privateHash.isEmpty && Self.hash(password, salt: privateSalt) == privateHash
     }
 }
 

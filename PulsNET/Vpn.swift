@@ -1,0 +1,354 @@
+import SwiftUI
+import WebKit
+import Network
+import LibXray
+
+/// Сервер VPN: одна ссылка (vless://, vmess://, trojan://, ss://, hy2://…), разобранная ядром Xray в outbound.
+struct VpnServer: Codable, Identifiable, Hashable {
+    var id = UUID()
+    var name: String
+    var proto: String
+    /// outbound Xray в JSON (без тега, тег ставится при подключении)
+    var outbound: String
+    var subscriptionID: UUID?
+}
+
+/// Подписка: адрес, по которому лежит список серверов.
+struct VpnSubscription: Codable, Identifiable, Hashable {
+    var id = UUID()
+    var name: String
+    var url: String
+    var updated: Date?
+}
+
+private struct VpnFile: Codable {
+    var servers: [VpnServer] = []
+    var subscriptions: [VpnSubscription] = []
+    var selected: UUID?
+    var autoConnect = false
+}
+
+/// VPN браузера. Ядро Xray работает внутри приложения и поднимает локальный SOCKS-прокси на 127.0.0.1;
+/// через него WebKit пускает трафик всех вкладок (обычных и частных). Остальные приложения телефона идут напрямую.
+@MainActor
+final class VpnManager: ObservableObject {
+    static let shared = VpnManager()
+
+    enum State: Equatable {
+        case off, connecting, on, failed(String)
+    }
+
+    @Published private(set) var servers: [VpnServer] = []
+    @Published private(set) var subscriptions: [VpnSubscription] = []
+    @Published var selectedID: UUID? { didSet { if oldValue != selectedID { save(); if isOn { Task { await reconnect() } } } } }
+    @Published var autoConnect = false { didSet { save() } }
+    @Published private(set) var state: State = .off
+    /// задержка в мс; -1 — сервер не ответил
+    @Published private(set) var pings: [UUID: Int] = [:]
+    @Published private(set) var pinging = false
+    @Published private(set) var updating: Set<UUID> = []
+
+    private var port: Int = 0
+    private var loaded = false
+
+    var isOn: Bool { state == .on }
+    var selected: VpnServer? { servers.first { $0.id == selectedID } ?? servers.first }
+
+    private init() {
+        load()
+    }
+
+    // MARK: подключение
+
+    func toggle() {
+        Task {
+            if state == .off || state.isFailed { await connect() } else { await disconnect() }
+        }
+    }
+
+    func connect() async {
+        guard let server = selected else {
+            state = .failed("Добавьте сервер: ключ или подписку")
+            return
+        }
+        if selectedID == nil { selectedID = server.id }
+        state = .connecting
+        _ = await Self.call("stopXray", [:])
+        if port == 0 {
+            let r = await Self.call("getFreePorts", ["count": 1])
+            port = ((r.data as? [String: Any])?["ports"] as? [Int])?.first ?? 10808
+        }
+        guard let json = Self.config(for: server, port: port) else {
+            state = .failed("Не удалось прочитать настройки сервера")
+            return
+        }
+        let r = await Self.call("runXray", ["xrayJson": json])
+        if r.success {
+            state = .on
+            applyProxy()
+        } else {
+            state = .failed(r.error.isEmpty ? "Ядро Xray не запустилось" : r.error)
+            applyProxy()
+        }
+    }
+
+    func disconnect() async {
+        _ = await Self.call("stopXray", [:])
+        state = .off
+        applyProxy()
+    }
+
+    func reconnect() async {
+        guard isOn || state == .connecting else { return }
+        await connect()
+    }
+
+    /// После возврата из фона iOS могла закрыть сокеты ядра: перезапускаем его.
+    func appBecameActive() {
+        if isOn { Task { await connect() } }
+    }
+
+    func startIfNeeded() {
+        if autoConnect && selected != nil && state == .off { Task { await connect() } }
+    }
+
+    // MARK: прокси для WebKit
+
+    /// Настройки прокси для хранилища сайтов: SOCKS5 на локальное ядро, когда VPN включён.
+    func proxies() -> [ProxyConfiguration] {
+        guard isOn, port > 0, let p = NWEndpoint.Port(rawValue: UInt16(port)) else { return [] }
+        return [ProxyConfiguration(socksv5Proxy: .hostPort(host: "127.0.0.1", port: p))]
+    }
+
+    func apply(to store: WKWebsiteDataStore) {
+        store.proxyConfigurations = proxies()
+    }
+
+    private func applyProxy() {
+        apply(to: WKWebsiteDataStore.default())
+        BrowserTab.applyProxyToPrivateStore()
+        NotificationCenter.default.post(name: .vpnChanged, object: nil)
+    }
+
+    // MARK: серверы
+
+    /// Добавляет ключи (одна или несколько ссылок, base64-список, JSON) или подписку (адрес https://…).
+    /// Возвращает текст для пользователя.
+    func add(_ input: String) async -> String {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return "Вставьте ключ или ссылку на подписку" }
+        if let url = URL(string: text), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), !text.contains("\n") {
+            var sub = VpnSubscription(name: url.host ?? "Подписка", url: text)
+            if let existing = subscriptions.first(where: { $0.url == text }) { sub = existing } else { subscriptions.append(sub) }
+            return await update(sub)
+        }
+        do {
+            let list = try await Self.parse(text, subscription: nil)
+            servers.append(contentsOf: list)
+            if selectedID == nil { selectedID = list.first?.id }
+            save()
+            return list.count == 1 ? "Добавлен сервер «\(list[0].name)»" : "Добавлено серверов: \(list.count)"
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    @discardableResult
+    func update(_ sub: VpnSubscription) async -> String {
+        guard let url = URL(string: sub.url) else { return "Неверный адрес подписки" }
+        updating.insert(sub.id)
+        defer { updating.remove(sub.id) }
+        do {
+            var req = URLRequest(url: url, timeoutInterval: 20)
+            req.setValue("v2rayNG/1.10", forHTTPHeaderField: "User-Agent")
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            if let http = resp as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                return "Сервер подписки ответил: \(http.statusCode)"
+            }
+            let body = String(decoding: data, as: UTF8.self)
+            let list = try await Self.parse(body, subscription: sub.id)
+            let wasSelected = selected
+            servers.removeAll { $0.subscriptionID == sub.id }
+            servers.append(contentsOf: list)
+            if let i = subscriptions.firstIndex(where: { $0.id == sub.id }) {
+                subscriptions[i].updated = Date()
+                if let name = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "profile-title"), !name.isEmpty {
+                    subscriptions[i].name = Self.decodeTitle(name)
+                }
+            }
+            // выбранный сервер из этой подписки сохраняем по имени
+            if let w = wasSelected, w.subscriptionID == sub.id {
+                selectedID = list.first { $0.name == w.name }?.id ?? list.first?.id
+            } else if selectedID == nil || !servers.contains(where: { $0.id == selectedID }) {
+                selectedID = servers.first?.id
+            }
+            save()
+            return "Подписка обновлена: серверов \(list.count)"
+        } catch {
+            save()
+            return "Подписка: \(error.localizedDescription)"
+        }
+    }
+
+    func updateAllSubscriptions() async {
+        for s in subscriptions { await update(s) }
+    }
+
+    func remove(_ server: VpnServer) {
+        servers.removeAll { $0.id == server.id }
+        if selectedID == server.id { selectedID = servers.first?.id }
+        save()
+    }
+
+    func remove(_ sub: VpnSubscription) {
+        subscriptions.removeAll { $0.id == sub.id }
+        servers.removeAll { $0.subscriptionID == sub.id }
+        if !servers.contains(where: { $0.id == selectedID }) { selectedID = servers.first?.id }
+        save()
+    }
+
+    func rename(_ server: VpnServer, to name: String) {
+        guard let i = servers.firstIndex(where: { $0.id == server.id }) else { return }
+        servers[i].name = name
+        save()
+    }
+
+    // MARK: проверка задержки
+
+    func pingAll() async {
+        guard !servers.isEmpty, !pinging else { return }
+        pinging = true
+        defer { pinging = false }
+        let list = servers
+        var configs: [[String: Any]] = []
+        var ids: [UUID] = []
+        for s in list {
+            if let json = Self.config(for: s, port: 0) {
+                configs.append(["xrayJson": json, "outboundTag": "proxy"])
+                ids.append(s.id)
+            }
+        }
+        let r = await Self.call("pingBatch", ["configs": configs, "timeout": 6, "url": "https://www.gstatic.com/generate_204"])
+        let results = (r.data as? [String: Any])?["results"] as? [[String: Any]] ?? []
+        for (i, id) in ids.enumerated() {
+            let item = i < results.count ? results[i] : [:]
+            let ok = item["success"] as? Bool ?? false
+            pings[id] = ok ? (item["delay"] as? Int ?? -1) : -1
+        }
+    }
+
+    // MARK: настройки ядра
+
+    private static func config(for server: VpnServer, port: Int) -> String? {
+        guard var out = (try? JSONSerialization.jsonObject(with: Data(server.outbound.utf8))) as? [String: Any] else { return nil }
+        out["tag"] = "proxy"
+        var cfg: [String: Any] = [
+            "log": ["loglevel": "warning"],
+            "outbounds": [out, ["protocol": "freedom", "tag": "direct"]],
+            "dns": ["servers": ["1.1.1.1", "8.8.8.8"]],
+            "routing": ["domainStrategy": "AsIs", "rules": [] as [Any]],
+        ]
+        if port > 0 {
+            cfg["inbounds"] = [[
+                "tag": "socks-in", "listen": "127.0.0.1", "port": port, "protocol": "socks",
+                "settings": ["auth": "noauth", "udp": true],
+                "sniffing": ["enabled": true, "destOverride": ["http", "tls", "quic"], "routeOnly": true],
+            ]]
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: cfg) else { return nil }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private struct ParseError: LocalizedError {
+        let errorDescription: String?
+    }
+
+    private static func parse(_ text: String, subscription: UUID?) async throws -> [VpnServer] {
+        let r = await call("convertShareLinksToXrayJson", ["text": text])
+        guard r.success, let outs = (r.data as? [String: Any])?["outbounds"] as? [[String: Any]], !outs.isEmpty else {
+            throw ParseError(errorDescription: "Не удалось распознать ключ. Поддерживаются vless, vmess, trojan, shadowsocks, hysteria2, socks и подписки.")
+        }
+        var list: [VpnServer] = []
+        for (i, o) in outs.enumerated() {
+            var o = o
+            let proto = o["protocol"] as? String ?? "?"
+            var name = (o["tag"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+            if name.isEmpty { name = "\(proto.uppercased()) \(i + 1)" }
+            o.removeValue(forKey: "tag")
+            guard let data = try? JSONSerialization.data(withJSONObject: o) else { continue }
+            list.append(VpnServer(name: name, proto: proto, outbound: String(decoding: data, as: UTF8.self), subscriptionID: subscription))
+        }
+        if list.isEmpty { throw ParseError(errorDescription: "Список серверов пуст") }
+        return list
+    }
+
+    private static func decodeTitle(_ s: String) -> String {
+        if s.hasPrefix("base64:"), let d = Data(base64Encoded: String(s.dropFirst(7))) {
+            return String(decoding: d, as: UTF8.self)
+        }
+        return s
+    }
+
+    // MARK: вызов ядра
+
+    struct Reply {
+        var success: Bool
+        var data: Any?
+        var error: String
+    }
+
+    /// Вызов libXray в фоне: ядро работает синхронно и может думать несколько секунд (ping, запуск).
+    static func call(_ method: String, _ payload: [String: Any]) async -> Reply {
+        let request: [String: Any] = ["apiVersion": 3, "method": method, "payload": payload]
+        guard let data = try? JSONSerialization.data(withJSONObject: request) else {
+            return Reply(success: false, data: nil, error: "bad request")
+        }
+        let json = String(decoding: data, as: UTF8.self)
+        let out: String = await Task.detached(priority: .userInitiated) {
+            LibXrayInvoke(json)
+        }.value
+        guard let obj = (try? JSONSerialization.jsonObject(with: Data(out.utf8))) as? [String: Any] else {
+            return Reply(success: false, data: nil, error: "Нет ответа от ядра")
+        }
+        return Reply(success: obj["success"] as? Bool ?? false, data: obj["data"], error: obj["error"] as? String ?? "")
+    }
+
+    // MARK: файл
+
+    private static var fileURL: URL { Store.fileURL("vpn.json") }
+
+    private func load() {
+        guard let data = try? Data(contentsOf: Self.fileURL),
+              let f = try? JSONDecoder().decode(VpnFile.self, from: data) else { loaded = true; return }
+        servers = f.servers
+        subscriptions = f.subscriptions
+        selectedID = f.selected
+        autoConnect = f.autoConnect
+        loaded = true
+    }
+
+    private func save() {
+        guard loaded else { return }
+        let f = VpnFile(servers: servers, subscriptions: subscriptions, selected: selectedID, autoConnect: autoConnect)
+        if let data = try? JSONEncoder().encode(f) {
+            try? data.write(to: Self.fileURL, options: [.atomic, .completeFileProtection])
+        }
+    }
+}
+
+extension VpnManager.State {
+    var isFailed: Bool { if case .failed = self { return true } else { return false } }
+
+    var title: String {
+        switch self {
+        case .off: return "Выключен"
+        case .connecting: return "Подключение…"
+        case .on: return "Включён"
+        case .failed(let e): return "Ошибка: \(e)"
+        }
+    }
+}
+
+extension Notification.Name {
+    static let vpnChanged = Notification.Name("pulsnet.vpnChanged")
+}

@@ -22,6 +22,13 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     @Published var snapshot: UIImage?
     @Published private(set) var hasWebView = false
 
+    /// у сайта своя нижняя панель (док): тогда страница кончается над нашей панелью, а полоса под ней — цвета дока
+    @Published private(set) var siteDock = false
+    @Published private(set) var dockColor: Color?
+    /// панель свёрнута в маленькую капсулу с адресом (при прокрутке вниз)
+    @Published var collapsed = false { didSet { if collapsed != oldValue { applyInsets() } } }
+    private var lastOffset: CGFloat = 0
+
     /// адрес вкладки, восстановленной после перезапуска: загружается, когда вкладку откроют
     var pendingURL: URL?
 
@@ -29,10 +36,19 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     private var bag = Set<AnyCancellable>()
 
     /// общее хранилище частных вкладок: cookie живут, пока открыта хотя бы одна частная вкладка
-    private static var privateStore = WKWebsiteDataStore.nonPersistent()
+    private static var privateStore: WKWebsiteDataStore = {
+        let s = WKWebsiteDataStore.nonPersistent()
+        VpnManager.shared.apply(to: s)
+        return s
+    }()
 
     static func resetPrivateStore() {
         privateStore = WKWebsiteDataStore.nonPersistent()
+        VpnManager.shared.apply(to: privateStore)
+    }
+
+    static func applyProxyToPrivateStore() {
+        VpnManager.shared.apply(to: privateStore)
     }
 
     init(isPrivate: Bool, browser: Browser?) {
@@ -65,6 +81,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     // MARK: действия
 
     func load(_ url: URL) {
+        collapsed = false
         pendingURL = nil
         errorText = nil
         showsStart = false
@@ -153,6 +170,10 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         w.navigationDelegate = self
         w.uiDelegate = self
         w.scrollView.contentInsetAdjustmentBehavior = .automatic
+        // страница уходит под стеклянную панель: прозрачный фон за краем страницы
+        w.isOpaque = false
+        w.backgroundColor = .clear
+        w.scrollView.backgroundColor = .clear
         if #available(iOS 16.4, *) { w.isInspectable = true }
 
         let refresh = UIRefreshControl()
@@ -165,7 +186,64 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         w.publisher(for: \.isLoading).receive(on: RunLoop.main).assign(to: &$isLoading)
         w.publisher(for: \.canGoBack).receive(on: RunLoop.main).assign(to: &$canGoBack)
         w.publisher(for: \.canGoForward).receive(on: RunLoop.main).assign(to: &$canGoForward)
+        w.scrollView.publisher(for: \.contentOffset).receive(on: RunLoop.main)
+            .sink { [weak self] in self?.scrolled($0.y) }
+            .store(in: &bag)
+        applyInsets(w)
         return w
+    }
+
+    // MARK: нижняя панель: отступ страницы, док сайта, сворачивание
+
+    /// Отступ снизу, чтобы конец страницы не прятался под нашей панелью.
+    private func applyInsets(_ given: WKWebView? = nil) {
+        guard let w = given ?? web else { return }
+        let bottom: CGFloat = siteDock ? 0 : (collapsed ? Chrome.collapsedHeight : Chrome.barHeight)
+        if w.scrollView.contentInset.bottom != bottom {
+            w.scrollView.contentInset.bottom = bottom
+            w.scrollView.verticalScrollIndicatorInsets.bottom = bottom
+        }
+    }
+
+    private func scrolled(_ y: CGFloat) {
+        guard let w = web else { return }
+        let dy = y - lastOffset
+        lastOffset = y
+        guard !siteDock, !showsStart, w.scrollView.isTracking || w.scrollView.isDecelerating else { return }
+        let sv = w.scrollView
+        let maxY = sv.contentSize.height - sv.bounds.height + sv.adjustedContentInset.bottom
+        // пружина у верхнего и нижнего края — не прокрутка
+        if y < -sv.adjustedContentInset.top || y > maxY { return }
+        if dy > 14 && y > 40 {
+            if !collapsed { collapsed = true }
+        } else if dy < -14 || y <= 0 {
+            if collapsed { collapsed = false }
+        }
+    }
+
+    /// Ищет у сайта прикреплённую нижнюю панель (как в Android-версии) и её цвет.
+    func detectDock() {
+        guard let w = web, !showsStart else { return }
+        let zone = Int(Chrome.barHeight + w.safeAreaInsets.bottom + 12)
+        let js = Chrome.dockJS(zone: zone, known: siteDock)
+        w.evaluateJavaScript(js) { [weak self] result, _ in
+            Task { @MainActor in
+                guard let self, let s = result as? String else { return }
+                let parts = s.split(separator: "|", maxSplits: 1).map(String.init)
+                let dock = parts.first == "1"
+                let color = parts.count > 1 ? Chrome.parseCSSColor(parts[1]) : nil
+                if dock != self.siteDock {
+                    withAnimation(.easeOut(duration: 0.2)) { self.siteDock = dock }
+                    if dock { self.collapsed = false }
+                    self.applyInsets()
+                }
+                self.dockColor = dock ? (color ?? Color(uiColor: w.underPageBackgroundColor)) : nil
+            }
+        }
+    }
+
+    private func resetDock() {
+        if siteDock { siteDock = false; dockColor = nil; applyInsets() }
     }
 
     @objc private func pullToRefresh(_ sender: UIRefreshControl) {
@@ -188,9 +266,22 @@ extension BrowserTab: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         errorText = nil
         failedURL = nil
+        collapsed = false
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        resetDock()
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        detectDock()
+        // панели многих сайтов появляются после загрузки скриптов
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(1.5))
+            self?.detectDock()
+            try? await Task.sleep(for: .seconds(3))
+            self?.detectDock()
+        }
         if !isPrivate, let u = webView.url, let s = u.scheme, s.hasPrefix("http") {
             browser?.store.addHistory(title: webView.title ?? "", url: u)
         }

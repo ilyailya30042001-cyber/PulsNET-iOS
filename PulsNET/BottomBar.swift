@@ -5,12 +5,73 @@ struct BottomBar: View {
     @ObservedObject var tab: BrowserTab
     @EnvironmentObject var browser: Browser
     @EnvironmentObject var store: Store
+    @ObservedObject private var vpn = VpnManager.shared
+    @Environment(\.design) private var design
     @FocusState private var focused: Bool
     @State private var text = ""
 
     private let side: CGFloat = 48
 
+    /// свёрнута в капсулу: прокрутили страницу вниз, а у сайта нет своей нижней панели
+    private var isCollapsed: Bool {
+        tab.collapsed && !browser.editing && !tab.showsStart && !tab.siteDock
+    }
+
     var body: some View {
+        ZStack(alignment: .bottom) {
+            if isCollapsed {
+                mini.transition(.scale(scale: 0.6, anchor: .bottom).combined(with: .opacity))
+            } else {
+                full.transition(.scale(scale: 0.9, anchor: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.32, dampingFraction: 0.86), value: isCollapsed)
+    }
+
+    // MARK: свёрнутая капсула
+
+    private var mini: some View {
+        Button {
+            tab.collapsed = false
+        } label: {
+            HStack(spacing: 5) {
+                if tab.isPrivate {
+                    Image(systemName: "eye.slash").font(.caption2.weight(.semibold))
+                }
+                if vpn.isOn {
+                    Image(systemName: "shield.lefthalf.filled").font(.system(size: 10, weight: .semibold)).foregroundStyle(Color.accentColor)
+                } else if tab.url?.scheme == "https" {
+                    Image(systemName: "lock.fill").font(.system(size: 9)).foregroundStyle(.secondary)
+                }
+                Text(tab.displayHost)
+                    .font(.footnote.weight(.semibold))
+                    .fontDesign(design == .dots ? .monospaced : .default)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 28)
+            .overlay(alignment: .bottom) {
+                if tab.isLoading {
+                    GeometryReader { g in
+                        Capsule().fill(Color.accentColor)
+                            .frame(width: max(6, g.size.width * tab.progress), height: 2)
+                    }
+                    .frame(height: 2)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 2)
+                }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .glass(Capsule(), interactive: false)
+        .frame(maxWidth: 240)
+        .padding(.bottom, 4)
+    }
+
+    // MARK: развёрнутая панель
+
+    private var full: some View {
         VStack(spacing: 8) {
             if browser.editing && !suggestions.isEmpty {
                 suggestionList
@@ -72,10 +133,13 @@ struct BottomBar: View {
                         if tab.isPrivate {
                             Image(systemName: "eye.slash").font(.footnote.weight(.semibold))
                         }
-                        if !tab.showsStart && tab.url?.scheme == "https" {
+                        if vpn.isOn {
+                            Image(systemName: "shield.lefthalf.filled").font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor)
+                        } else if !tab.showsStart && tab.url?.scheme == "https" {
                             Image(systemName: "lock.fill").font(.caption2).foregroundStyle(.secondary)
                         }
                         Text(tab.showsStart ? "Поиск или адрес" : tab.displayHost)
+                            .fontDesign(design == .dots ? .monospaced : .default)
                             .lineLimit(1)
                             .foregroundStyle(tab.showsStart ? .secondary : .primary)
                     }
@@ -243,6 +307,11 @@ struct BottomBar: View {
                 browser.openCRM()
             } label: {
                 Label("CRM", systemImage: "wrench.and.screwdriver")
+            }
+            Button {
+                browser.sheet = .vpn
+            } label: {
+                Label(vpn.isOn ? "VPN: включён" : "VPN", systemImage: vpn.isOn ? "shield.lefthalf.filled" : "shield")
             }
             Divider()
             Button {

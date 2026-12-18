@@ -62,11 +62,8 @@ jobs:
           mkdir -p ../Frameworks
           cp -R LibXray.xcframework ../Frameworks/
 
-      - name: LibXray — состав
-        run: |
-          ls Frameworks/LibXray.xcframework
-          find Frameworks/LibXray.xcframework -name "*.h" | head -5
-          cat "$(find Frameworks/LibXray.xcframework -name 'Libxray.objc.h' -o -name 'LibXray.objc.h' | head -1)" | head -60 || true
+      - name: LibXray — проверка
+        run: test -d Frameworks/LibXray.xcframework/ios-arm64
 
       - name: XcodeGen
         run: |

@@ -7,6 +7,7 @@ struct StartPage: View {
     @EnvironmentObject var browser: Browser
     @ObservedObject private var data = WidgetData.shared
     @Environment(\.colorScheme) private var systemScheme
+    @Environment(\.design) private var design
 
     private var wall: UIImage? {
         (store.prefs.wallpaperOn && !tab.isPrivate) ? store.wallpaper : nil
@@ -56,14 +57,15 @@ struct StartPage: View {
         } else if tab.isPrivate {
             Color(red: 0.10, green: 0.10, blue: 0.12).ignoresSafeArea()
         } else {
-            Color(.systemGroupedBackground).ignoresSafeArea()
+            design.background(systemScheme).ignoresSafeArea()
         }
     }
 
     private var header: some View {
         VStack(spacing: 4) {
-            Text("PulsNET")
-                .font(.system(size: 44, weight: .bold, design: .rounded))
+            Text(design == .dots ? "PULSNET" : "PulsNET")
+                .font(.system(size: design == .dots ? 40 : 44, weight: design == .material ? .semibold : .bold, design: design.fontDesign))
+                .tracking(design == .dots ? 4 : 0)
             Text(tab.isPrivate ? "Частный доступ: история не сохраняется" : "браузер мастерской")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -88,7 +90,7 @@ struct StartPage: View {
                     .font(.system(size: 19, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 48, height: 48)
-                    .background(Circle().fill(Color.accentColor))
+                    .background(Circle().fill(design.accent(dark ? .dark : systemScheme)))
                 VStack(alignment: .leading, spacing: 2) {
                     Text("CRM").font(.headline)
                     Text(crmSubtitle)
@@ -126,21 +128,18 @@ struct StartPage: View {
     private var favorites: some View {
         if store.prefs.showFavorites && !store.bookmarks.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Избранное").font(.title3.bold())
+                Text(design == .dots ? "ИЗБРАННОЕ" : "Избранное")
+                    .font(design == .dots ? .footnote.weight(.semibold) : .title3.bold())
+                    .fontDesign(design.fontDesign)
+                    .tracking(design == .dots ? 1.5 : 0)
+                    .foregroundStyle(design == .dots ? .secondary : .primary)
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 16) {
                     ForEach(Array(store.bookmarks.prefix(12))) { b in
                         Button {
                             if let u = URL(string: b.url) { browser.open(u) }
                         } label: {
                             VStack(spacing: 6) {
-                                Text(Self.initial(b))
-                                    .font(.title2.bold())
-                                    .foregroundStyle(.white)
-                                    .frame(width: 58, height: 58)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                            .fill(Self.color(for: b.url))
-                                    )
+                                tile(b)
                                 Text(b.title)
                                     .font(.caption)
                                     .lineLimit(1)
@@ -159,6 +158,34 @@ struct StartPage: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 8)
+        }
+    }
+
+    /// значок сайта: «Стекло» — цветной квадрат, «Точки» — монохромный круг, Material — тональный круг
+    @ViewBuilder
+    private func tile(_ b: Bookmark) -> some View {
+        let isDark = dark || systemScheme == .dark
+        switch design {
+        case .glass:
+            Text(Self.initial(b))
+                .font(.title2.bold())
+                .foregroundStyle(.white)
+                .frame(width: 58, height: 58)
+                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Self.color(for: b.url)))
+        case .dots:
+            Text(Self.initial(b))
+                .font(.system(size: 24, weight: .bold, design: .monospaced))
+                .foregroundStyle(isDark ? .white : .black)
+                .frame(width: 58, height: 58)
+                .background(Circle().fill(isDark ? Color(white: 0.11) : .white))
+                .overlay(Circle().stroke(isDark ? Color(white: 0.21) : Color(white: 0.84), lineWidth: 1))
+        case .material:
+            let c = Self.color(for: b.url)
+            Text(Self.initial(b))
+                .font(.system(size: 24, weight: .medium))
+                .foregroundStyle(isDark ? c.opacity(0.95) : c)
+                .frame(width: 58, height: 58)
+                .background(Circle().fill(c.opacity(isDark ? 0.28 : 0.16)))
         }
     }
 

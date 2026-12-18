@@ -11,6 +11,8 @@ struct SettingsView: View {
     @State private var cityInput = ""
     @State private var cityStatus = ""
     @State private var confirmClear = false
+    @State private var passwordSheet: PasswordSheet.Mode?
+    @ObservedObject private var vpn = VpnManager.shared
 
     var body: some View {
         NavigationStack {
@@ -23,7 +25,24 @@ struct SettingsView: View {
                     }
                 }
 
+                Section {
+                    NavigationLink {
+                        VpnView()
+                    } label: {
+                        LabeledContent {
+                            Text(vpn.isOn ? (vpn.selected?.name ?? "Включён") : "Выключен")
+                        } label: {
+                            Label("VPN", systemImage: vpn.isOn ? "shield.lefthalf.filled" : "shield")
+                        }
+                    }
+                }
+
                 Section("Оформление") {
+                    Picker("Стиль", selection: $store.prefs.design) {
+                        ForEach(Design.allCases) { d in
+                            Text("\(d.title) — \(d.subtitle)").tag(d)
+                        }
+                    }
                     Picker("Тема", selection: $store.prefs.theme) {
                         ForEach(ThemeMode.allCases) { m in
                             Text(m.title).tag(m)
@@ -93,14 +112,37 @@ struct SettingsView: View {
                 Section {
                     Toggle("Вход по \(AppLock.biometryName)", isOn: lockBinding)
                         .disabled(!AppLock.available && !store.prefs.lockEnabled)
-                } header: {
-                    Text("Защита")
-                } footer: {
-                    if AppLock.available {
-                        Text("PulsNET будет закрываться при сворачивании, а в переключателе приложений не будет видно открытых сайтов.")
-                    } else {
-                        Text("Чтобы защитить вход, задайте код-пароль телефона в настройках iOS.")
+                    Toggle("Вход по паролю", isOn: Binding(
+                        get: { store.prefs.hasLockPassword },
+                        set: { on in passwordSheet = on ? .appSet : .appDisable }
+                    ))
+                    if store.prefs.hasLockPassword {
+                        Button("Сменить пароль входа") { passwordSheet = .appChange }
                     }
+                    if store.prefs.hasLockPassword && store.prefs.lockEnabled {
+                        Toggle("Требовать и \(AppLock.biometryName), и пароль", isOn: $store.prefs.lockBoth)
+                    }
+                } header: {
+                    Text("Вход в PulsNET")
+                } footer: {
+                    Text(lockFooter)
+                }
+
+                Section {
+                    Toggle("Пароль на частные вкладки", isOn: Binding(
+                        get: { store.prefs.privateLock && !store.prefs.privateHash.isEmpty },
+                        set: { on in passwordSheet = on ? .set : .disable }
+                    ))
+                    if store.prefs.privateLock && !store.prefs.privateHash.isEmpty {
+                        if Biometry.available {
+                            Toggle("Разблокировка по \(AppLock.biometryName)", isOn: $store.prefs.privateFaceID)
+                        }
+                        Button("Сменить пароль") { passwordSheet = .change }
+                    }
+                } header: {
+                    Text("Частные вкладки")
+                } footer: {
+                    Text("Частные вкладки закрываются при каждом сворачивании PulsNET. Открыть их можно по паролю\(Biometry.available ? " или \(AppLock.biometryName)" : "").")
                 }
 
                 Section("О программе") {
@@ -136,6 +178,11 @@ struct SettingsView: View {
                 }
             }
             .onAppear { cityInput = store.prefs.weatherCity }
+            .sheet(item: $passwordSheet) { mode in
+                PasswordSheet(mode: mode)
+                    .environmentObject(store)
+                    .environmentObject(browser)
+            }
         }
     }
 
@@ -143,6 +190,24 @@ struct SettingsView: View {
         let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
         let b = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
         return "\(v) (\(b))"
+    }
+
+    private var lockFooter: String {
+        let p = store.prefs
+        let bio = AppLock.biometryName
+        var s: String
+        switch (p.lockEnabled, p.hasLockPassword) {
+        case (true, true):
+            s = p.lockBoth ? "Вход в два шага: сначала \(bio), затем пароль." : "Войти можно по \(bio) или паролю."
+        case (true, false): s = "Вход по \(bio); если не сработает — код телефона."
+        case (false, true): s = "Вход по паролю PulsNET."
+        case (false, false): s = "Можно включить \(bio), пароль или оба способа сразу."
+        }
+        if p.appLockActive {
+            s += " PulsNET закрывается при сворачивании, а в переключателе приложений не видно открытых сайтов."
+        }
+        if !AppLock.available { s += " Для \(bio) задайте код-пароль телефона в настройках iOS." }
+        return s
     }
 
     private var lockBinding: Binding<Bool> {
