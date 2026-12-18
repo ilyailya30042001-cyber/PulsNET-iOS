@@ -14,6 +14,14 @@ final class Browser: ObservableObject {
     @Published var tabs: [BrowserTab] = []
     @Published var currentID: UUID?
     @Published var showTabs = false
+    /// обзор вкладок проявлен (во время анимации — прозрачный)
+    @Published var overviewShown = false
+    /// картинка вкладки, которая сжимается в карточку или разворачивается из неё (как в Safari)
+    @Published var zoom: TabZoom?
+    /// где на экране лежат карточки обзора
+    var cardFrames: [UUID: CGRect] = [:]
+    /// направление смены вкладки свайпом по адресной строке
+    @Published var slideForward = true
     @Published var editing = false
     @Published var sheet: SheetKind?
     /// частные вкладки разблокированы до ухода приложения в фон
@@ -106,10 +114,93 @@ final class Browser: ObservableObject {
         for t in tabList(isPrivate: isPrivate) { close(t) }
     }
 
+    // MARK: обзор вкладок с анимацией как в Safari
+
     func openTabsOverview() {
         editing = false
-        current?.takeSnapshot()
-        showTabs = true
+        guard !showTabs else { return }
+        guard let tab = current else {
+            showTabs = true
+            overviewShown = true
+            return
+        }
+        Task { @MainActor in
+            tab.snapshot = await tab.snapshotNow()
+            zoom = TabZoom(tabID: tab.id, image: tab.snapshot, card: .zero, full: true)
+            overviewShown = false
+            showTabs = true
+            // дать сетке разложиться и прокрутиться к текущей вкладке
+            try? await Task.sleep(for: .milliseconds(70))
+            guard let card = cardFrames[tab.id], card.width > 1 else {
+                zoom = nil
+                withAnimation(.easeOut(duration: 0.2)) { overviewShown = true }
+                return
+            }
+            withAnimation(.spring(response: 0.42, dampingFraction: 0.88)) {
+                zoom?.card = card
+                zoom?.full = false
+                overviewShown = true
+            } completion: {
+                self.zoom = nil
+            }
+        }
+    }
+
+    /// Закрыть обзор: выбранная карточка разворачивается на весь экран.
+    func closeTabsOverview(select target: BrowserTab? = nil) {
+        guard showTabs else { return }
+        if let target, target.id != currentID {
+            currentID = target.id
+            editing = false
+            target.loadPendingIfNeeded()
+        }
+        guard let tab = current, let card = cardFrames[tab.id], card.width > 1 else {
+            withAnimation(.easeOut(duration: 0.2)) {
+                overviewShown = false
+            } completion: {
+                self.showTabs = false
+            }
+            return
+        }
+        zoom = TabZoom(tabID: tab.id, image: tab.snapshot, card: card, full: false)
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.9)) {
+            zoom?.full = true
+            overviewShown = false
+        } completion: {
+            self.showTabs = false
+            self.zoom = nil
+        }
+    }
+
+    /// убрать обзор сразу, без анимации (уход в фон, замок)
+    func hideOverviewNow() {
+        showTabs = false
+        overviewShown = false
+        zoom = nil
+    }
+
+    /// Свайп по адресной строке: соседняя вкладка; за последней — новая.
+    func switchRelative(_ step: Int) {
+        guard let cur = current else { return }
+        let list = tabList(isPrivate: cur.isPrivate)
+        guard let i = list.firstIndex(where: { $0.id == cur.id }) else { return }
+        let j = i + step
+        if j < 0 {
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            return
+        }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        slideForward = step > 0
+        cur.takeSnapshot()
+        withAnimation(.spring(response: 0.36, dampingFraction: 0.9)) {
+            if j >= list.count {
+                newTab(isPrivate: cur.isPrivate)
+            } else {
+                currentID = list[j].id
+                editing = false
+                list[j].loadPendingIfNeeded()
+            }
+        }
     }
 
     // MARK: адресная строка
@@ -170,4 +261,12 @@ final class Browser: ObservableObject {
             return (t.url ?? t.pendingURL)?.absoluteString
         }
     }
+}
+
+/// Картинка вкладки во время перехода «страница ⇄ карточка».
+struct TabZoom: Equatable {
+    var tabID: UUID
+    var image: UIImage?
+    var card: CGRect
+    var full: Bool
 }

@@ -4,7 +4,6 @@ import SwiftUI
 struct TabsOverview: View {
     @EnvironmentObject var browser: Browser
     @EnvironmentObject var store: Store
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.design) private var design
     @Environment(\.colorScheme) private var scheme
     @State private var showPrivate = false
@@ -19,6 +18,7 @@ struct TabsOverview: View {
             if locked {
                 PrivateLockView()
             } else {
+            ScrollViewReader { proxy in
             ScrollView {
                 if list.isEmpty {
                     Text(showPrivate ? "Частных вкладок нет" : "Вкладок нет")
@@ -27,9 +27,8 @@ struct TabsOverview: View {
                 }
                 LazyVGrid(columns: columns, spacing: 18) {
                     ForEach(list) { t in
-                        TabCard(tab: t, selected: t.id == browser.currentID) {
-                            browser.select(t)
-                            dismiss()
+                        TabCard(tab: t, selected: t.id == browser.currentID, hidden: browser.zoom?.tabID == t.id) {
+                            browser.closeTabsOverview(select: t)
                         } onClose: {
                             withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
                                 browser.close(t)
@@ -38,6 +37,10 @@ struct TabsOverview: View {
                     }
                 }
                 .padding(16)
+            }
+            .onAppear {
+                if let id = browser.currentID { proxy.scrollTo(id, anchor: .center) }
+            }
             }
             }
             HStack(spacing: 14) {
@@ -50,13 +53,13 @@ struct TabsOverview: View {
                 Spacer()
                 if !locked {
                     Button {
-                        browser.newTab(isPrivate: showPrivate)
-                        dismiss()
+                        let t = browser.newTab(isPrivate: showPrivate)
+                        browser.closeTabsOverview(select: t)
                     } label: {
                         Image(systemName: "plus").font(.title2.weight(.medium))
                     }
                 }
-                Button("Готово") { dismiss() }
+                Button("Готово") { browser.closeTabsOverview() }
                     .fontWeight(.semibold)
             }
             .padding(.horizontal, 16)
@@ -65,12 +68,16 @@ struct TabsOverview: View {
         }
         .background(design.background(scheme).ignoresSafeArea())
         .onAppear { showPrivate = browser.current?.isPrivate ?? false }
+        .onPreferenceChange(CardFrameKey.self) { frames in
+            MainActor.assumeIsolated { browser.cardFrames = frames }
+        }
     }
 }
 
 struct TabCard: View {
     @ObservedObject var tab: BrowserTab
     let selected: Bool
+    var hidden = false
     let onSelect: () -> Void
     let onClose: () -> Void
 
@@ -89,6 +96,10 @@ struct TabCard: View {
                         RoundedRectangle(cornerRadius: 18, style: .continuous)
                             .stroke(selected ? Color.accentColor : Color.primary.opacity(0.08), lineWidth: selected ? 3 : 1)
                     )
+                    .background(GeometryReader { g in
+                        Color.clear.preference(key: CardFrameKey.self, value: [tab.id: g.frame(in: .global)])
+                    })
+                    .opacity(hidden ? 0 : 1)
                 Button(action: onClose) {
                     Image(systemName: "xmark")
                         .font(.system(size: 11, weight: .bold))
@@ -169,5 +180,13 @@ struct TabCard: View {
                 }
             }
         }
+    }
+}
+
+/// Положение карточек на экране — для анимации «страница ⇄ карточка».
+struct CardFrameKey: PreferenceKey {
+    static var defaultValue: [UUID: CGRect] = [:]
+    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) {
+        value.merge(nextValue()) { $1 }
     }
 }

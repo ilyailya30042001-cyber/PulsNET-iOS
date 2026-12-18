@@ -15,22 +15,26 @@ struct RootView: View {
                     PrivateLockView()
                 } else {
                     TabContent(tab: tab)
+                        .id(tab.id)
+                        .transition(.asymmetric(
+                            insertion: .move(edge: browser.slideForward ? .trailing : .leading),
+                            removal: .move(edge: browser.slideForward ? .leading : .trailing)))
                     // панель плавает поверх страницы; при клавиатуре сайта (поле на странице) прячется
                     BottomBar(tab: tab)
                         .opacity(keyboard.visible && !browser.editing ? 0 : 1)
                         .allowsHitTesting(!(keyboard.visible && !browser.editing))
                 }
             }
+            // обзор вкладок поверх браузера (не отдельным экраном — ради анимации как в Safari)
+            if browser.showTabs {
+                TabsOverview()
+                    .opacity(browser.overviewShown ? 1 : 0)
+                    .allowsHitTesting(browser.overviewShown && browser.zoom == nil)
+            }
+            TabZoomLayer()
         }
         .environment(\.design, store.prefs.design)
         .tint(store.prefs.design.accent(scheme))
-        .fullScreenCover(isPresented: $browser.showTabs) {
-            TabsOverview()
-                .environmentObject(browser)
-                .environmentObject(store)
-                .environment(\.design, store.prefs.design)
-                .tint(store.prefs.design.accent(scheme))
-        }
         .sheet(item: $browser.sheet) { kind in
             sheetView(kind)
                 .environmentObject(store)
@@ -53,7 +57,7 @@ struct RootView: View {
                 browser.privateUnlocked = false
                 if store.prefs.appLockActive {
                     browser.sheet = nil
-                    browser.showTabs = false
+                    browser.hideOverviewNow()
                     lock.lockNow()
                 }
             case .active:
@@ -164,5 +168,46 @@ struct ErrorPage: View {
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(.systemBackground))
+    }
+}
+
+/// Страница, которая сжимается в карточку обзора или разворачивается из неё.
+struct TabZoomLayer: View {
+    @EnvironmentObject var browser: Browser
+    @Environment(\.design) private var design
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        GeometryReader { g in
+            if let z = browser.zoom {
+                let screen = g.frame(in: .global)
+                let r = z.full ? screen : z.card
+                content(z)
+                    .frame(width: max(r.width, 1), height: max(r.height, 1), alignment: .top)
+                    .clipShape(RoundedRectangle(cornerRadius: z.full ? 0 : 18, style: .continuous))
+                    .shadow(color: .black.opacity(z.full ? 0 : 0.18), radius: 10, y: 4)
+                    .position(x: r.midX - screen.minX, y: r.midY - screen.minY)
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+    }
+
+    @ViewBuilder
+    private func content(_ z: TabZoom) -> some View {
+        if let img = z.image {
+            Color(.secondarySystemBackground)
+                .overlay(alignment: .top) {
+                    Image(uiImage: img).resizable().scaledToFill()
+                }
+                .clipped()
+        } else {
+            design.background(scheme)
+                .overlay {
+                    Text(design == .dots ? "PULSNET" : "PulsNET")
+                        .font(.system(size: 28, weight: .bold, design: design.fontDesign))
+                        .foregroundStyle(.secondary)
+                }
+        }
     }
 }

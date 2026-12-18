@@ -54,7 +54,7 @@ struct PrivateLockView: View {
             }
             Spacer(minLength: 12)
             Button("К обычным вкладкам") {
-                browser.showTabs = false
+                browser.hideOverviewNow()
                 browser.leavePrivate()
             }
             .font(.body.weight(.medium))

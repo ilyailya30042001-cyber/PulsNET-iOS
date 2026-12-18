@@ -8,9 +8,9 @@ enum Design: String, Codable, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .glass: return "Стекло"
-        case .dots: return "Точки"
-        case .material: return "Material"
+        case .glass: return "Синий"
+        case .dots: return "Красный"
+        case .material: return "Фиолетовый"
         }
     }
 

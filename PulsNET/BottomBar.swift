@@ -9,6 +9,8 @@ struct BottomBar: View {
     @Environment(\.design) private var design
     @FocusState private var focused: Bool
     @State private var text = ""
+    /// сдвиг адресной строки во время свайпа
+    @State private var dragX: CGFloat = 0
 
     private let side: CGFloat = 48
 
@@ -161,10 +163,36 @@ struct BottomBar: View {
             }
         }
         .padding(.horizontal, 16)
+        .offset(x: dragX * 0.35)
         .frame(height: side)
         .frame(maxWidth: .infinity)
         .overlay(alignment: .bottom) { progressLine }
         .glass(Capsule(), interactive: false)
+        .contentShape(Capsule())
+        .highPriorityGesture(barSwipe, including: browser.editing ? .subviews : .all)
+    }
+
+    /// Свайп по адресной строке: влево/вправо — соседняя вкладка, вверх — обзор вкладок.
+    private var barSwipe: some Gesture {
+        DragGesture(minimumDistance: 14)
+            .onChanged { v in
+                let t = v.translation
+                if abs(t.width) > abs(t.height) { dragX = t.width }
+            }
+            .onEnded { v in
+                let t = v.translation
+                let p = v.predictedEndTranslation
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { dragX = 0 }
+                if abs(t.width) > abs(t.height) {
+                    if t.width < -70 || p.width < -160 {
+                        browser.switchRelative(1)
+                    } else if t.width > 70 || p.width > 160 {
+                        browser.switchRelative(-1)
+                    }
+                } else if t.height < -40 || p.height < -120 {
+                    browser.openTabsOverview()
+                }
+            }
     }
 
     @ViewBuilder

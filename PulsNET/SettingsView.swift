@@ -38,9 +38,9 @@ struct SettingsView: View {
                 }
 
                 Section("Оформление") {
-                    Picker("Стиль", selection: $store.prefs.design) {
+                    Picker("Цвет", selection: $store.prefs.design) {
                         ForEach(Design.allCases) { d in
-                            Text("\(d.title) — \(d.subtitle)").tag(d)
+                            Text(d.title).tag(d)
                         }
                     }
                     Picker("Тема", selection: $store.prefs.theme) {

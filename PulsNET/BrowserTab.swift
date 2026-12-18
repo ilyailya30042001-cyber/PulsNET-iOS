@@ -142,6 +142,14 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         }
     }
 
+    /// Снимок страницы во всю ширину — для анимации перехода к обзору вкладок.
+    func snapshotNow() async -> UIImage? {
+        guard let w = web, !showsStart, w.bounds.width > 0 else { return nil }
+        let config = WKSnapshotConfiguration()
+        config.snapshotWidth = NSNumber(value: Double(w.bounds.width))
+        return try? await w.takeSnapshot(configuration: config)
+    }
+
     func tearDown() {
         bag.removeAll()
         web?.stopLoading()
