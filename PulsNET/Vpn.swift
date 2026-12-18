@@ -47,6 +47,8 @@ final class VpnManager: ObservableObject {
     @Published private(set) var pings: [UUID: Int] = [:]
     @Published private(set) var pinging = false
     @Published private(set) var updating: Set<UUID> = []
+    /// проверка после подключения: открывается ли сайт через VPN
+    @Published private(set) var checkText: String?
 
     private var port: Int = 0
     private var loaded = false
@@ -86,14 +88,38 @@ final class VpnManager: ObservableObject {
         if r.success {
             state = .on
             applyProxy()
+            Task { await check() }
         } else {
             state = .failed(r.error.isEmpty ? "Ядро Xray не запустилось" : r.error)
             applyProxy()
         }
     }
 
+    /// Запрос через локальный прокси ядра: работает ли VPN на самом деле.
+    func check() async {
+        checkText = "Проверка соединения…"
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.proxyConfigurations = proxies()
+        cfg.timeoutIntervalForRequest = 10
+        let session = URLSession(configuration: cfg)
+        defer { session.finishTasksAndInvalidate() }
+        let start = Date()
+        do {
+            let (_, resp) = try await session.data(from: URL(string: "https://www.gstatic.com/generate_204")!)
+            let ms = Int(Date().timeIntervalSince(start) * 1000)
+            if let code = (resp as? HTTPURLResponse)?.statusCode, code < 400 {
+                checkText = "Соединение работает · \(ms) мс"
+            } else {
+                checkText = "Сервер ответил с ошибкой"
+            }
+        } catch {
+            checkText = "Сайты через VPN не открываются: \(error.localizedDescription). Попробуйте другой сервер."
+        }
+    }
+
     func disconnect() async {
         _ = await Self.call("stopXray", [:])
+        checkText = nil
         state = .off
         applyProxy()
     }
@@ -159,11 +185,22 @@ final class VpnManager: ObservableObject {
         updating.insert(sub.id)
         defer { updating.remove(sub.id) }
         do {
-            var req = URLRequest(url: url, timeoutInterval: 20)
-            req.setValue("v2rayNG/1.10", forHTTPHeaderField: "User-Agent")
+            // заголовки как у v2rayN (так же, как в ПК-версии): панели Remnawave, Marzban, 3x-ui
+            // без них могут отдать пустой список или страницу кабинета
+            var req = URLRequest(url: url, timeoutInterval: 25)
+            req.setValue("v2rayN/7.10", forHTTPHeaderField: "User-Agent")
+            req.setValue("*/*", forHTTPHeaderField: "Accept")
+            req.setValue(Self.hwid, forHTTPHeaderField: "x-hwid")
+            req.setValue("iOS", forHTTPHeaderField: "x-device-os")
+            req.setValue(UIDevice.current.systemVersion, forHTTPHeaderField: "x-ver-os")
+            req.setValue(UIDevice.current.model, forHTTPHeaderField: "x-device-model")
             let (data, resp) = try await URLSession.shared.data(for: req)
             if let http = resp as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-                return "Сервер подписки ответил: \(http.statusCode)"
+                switch http.statusCode {
+                case 404: return "Подписка не найдена (404). Проверьте ссылку или лимит устройств"
+                case 403: return "Доступ запрещён (403): подписка истекла или превышен лимит устройств"
+                default: return "Сервер подписки ответил: \(http.statusCode)"
+                }
             }
             let body = String(decoding: data, as: UTF8.self)
             let list = try await Self.parse(body, subscription: sub.id)
@@ -263,7 +300,66 @@ final class VpnManager: ObservableObject {
         let errorDescription: String?
     }
 
-    private static func parse(_ text: String, subscription: UUID?) async throws -> [VpnServer] {
+    /// постоянный идентификатор устройства для панелей с лимитом устройств
+    private static var hwid: String {
+        let key = "pulsnet.hwid"
+        if let h = UserDefaults.standard.string(forKey: key) { return h }
+        let h = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        UserDefaults.standard.set(h, forKey: key)
+        return h
+    }
+
+    private static func base64Decode(_ s: String) -> String? {
+        var t = s.filter { !$0.isWhitespace }.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while t.count % 4 != 0 { t += "=" }
+        guard let d = Data(base64Encoded: t), let str = String(data: d, encoding: .utf8) else { return nil }
+        return str
+    }
+
+    private static let proxyProtocols: Set<String> = ["vless", "vmess", "trojan", "shadowsocks", "socks", "http", "hysteria", "hysteria2", "wireguard"]
+
+    /// Полный конфиг Xray (один или массив, как отдают Remnawave и другие панели): берём из каждого исходящий прокси.
+    private static func parseXrayJSON(_ text: String, subscription: UUID?) -> [VpnServer] {
+        guard let obj = try? JSONSerialization.jsonObject(with: Data(text.utf8)) else { return [] }
+        let configs: [[String: Any]] = (obj as? [[String: Any]]) ?? ((obj as? [String: Any]).map { [$0] } ?? [])
+        var list: [VpnServer] = []
+        for (i, cfg) in configs.enumerated() {
+            guard let outs = cfg["outbounds"] as? [[String: Any]],
+                  var out = outs.first(where: { proxyProtocols.contains(($0["protocol"] as? String ?? "").lowercased()) }) else { continue }
+            let proto = out["protocol"] as? String ?? "?"
+            let tag = out["tag"] as? String ?? ""
+            var name = (cfg["remarks"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+            if name.isEmpty { name = (!tag.isEmpty && tag != "proxy") ? tag : "\(proto.uppercased()) \(i + 1)" }
+            out.removeValue(forKey: "tag")
+            // цепочки через другие исходящие (dialerProxy) в одиночном конфиге не нужны
+            if var ss = out["streamSettings"] as? [String: Any], var so = ss["sockopt"] as? [String: Any] {
+                so.removeValue(forKey: "dialerProxy")
+                ss["sockopt"] = so
+                out["streamSettings"] = ss
+            }
+            guard let data = try? JSONSerialization.data(withJSONObject: out) else { continue }
+            list.append(VpnServer(name: name, proto: proto, outbound: String(decoding: data, as: UTF8.self), subscriptionID: subscription))
+        }
+        return list
+    }
+
+    private static func parse(_ raw: String, subscription: UUID?) async throws -> [VpnServer] {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("\u{FEFF}") { text.removeFirst() }
+        if !text.contains("://"), let decoded = base64Decode(text) {
+            let d = decoded.trimmingCharacters(in: .whitespacesAndNewlines)
+            if d.hasPrefix("{") || d.hasPrefix("[") || d.contains("://") { text = d }
+        }
+        if text.hasPrefix("[") || text.hasPrefix("{") {
+            let list = parseXrayJSON(text, subscription: subscription)
+            if !list.isEmpty { return list }
+        }
+        if text.hasPrefix("<") {
+            throw ParseError(errorDescription: "Вместо ключей пришла веб-страница. Скопируйте ссылку подписки для приложений, а не страницу кабинета.")
+        }
+        if text.contains("proxies:") {
+            throw ParseError(errorDescription: "Формат Clash не поддерживается — нужна ссылка для v2rayN / Xray.")
+        }
         let r = await call("convertShareLinksToXrayJson", ["text": text])
         guard r.success, let outs = (r.data as? [String: Any])?["outbounds"] as? [[String: Any]], !outs.isEmpty else {
             throw ParseError(errorDescription: "Не удалось распознать ключ. Поддерживаются vless, vmess, trojan, shadowsocks, hysteria2, socks и подписки.")

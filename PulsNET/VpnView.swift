@@ -45,6 +45,9 @@ struct VpnView: View {
                     }
                 }
                 .padding(.vertical, 4)
+                if vpn.isOn, let c = vpn.checkText {
+                    Text(c).font(.footnote).foregroundStyle(c.hasPrefix("Соединение работает") ? Color.green : .secondary)
+                }
                 Toggle("Включать при запуске", isOn: $vpn.autoConnect)
             } footer: {
                 Text("Через VPN идут все сайты в PulsNET, в том числе частные вкладки. Другие приложения телефона работают напрямую.")

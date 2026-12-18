@@ -33,6 +33,9 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     /// панель свёрнута в маленькую капсулу с адресом (при прокрутке вниз)
     @Published var collapsed = false { didSet { if collapsed != oldValue { applyInsets() } } }
     private var lastOffset: CGFloat = 0
+    /// где началась прокрутка в текущую сторону
+    private var anchorOffset: CGFloat = 0
+    private var scrollDir = 0
 
     /// адрес вкладки, восстановленной после перезапуска: загружается, когда вкладку откроют
     var pendingURL: URL?
@@ -219,18 +222,38 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         }
     }
 
+    /// Прокрутка: iOS сообщает о ней мелкими шагами (по несколько точек), поэтому считаем путь
+    /// в одну сторону: вниз на 30 точек — панель сворачивается, вверх на 30 — разворачивается.
     private func scrolled(_ y: CGFloat) {
         guard let w = web else { return }
-        let dy = y - lastOffset
+        let prev = lastOffset
         lastOffset = y
-        guard !siteDock, !showsStart, w.scrollView.isTracking || w.scrollView.isDecelerating else { return }
         let sv = w.scrollView
+        guard !siteDock, !showsStart, sv.isTracking || sv.isDragging || sv.isDecelerating else {
+            anchorOffset = y
+            scrollDir = 0
+            return
+        }
+        let top = -sv.adjustedContentInset.top
         let maxY = sv.contentSize.height - sv.bounds.height + sv.adjustedContentInset.bottom
-        // пружина у верхнего и нижнего края — не прокрутка
-        if y < -sv.adjustedContentInset.top || y > maxY { return }
-        if dy > 14 && y > 40 {
+        if y <= top + 1 {
+            if collapsed { collapsed = false }
+            anchorOffset = y
+            return
+        }
+        // пружина у нижнего края — не прокрутка
+        if y > maxY { return }
+        let dy = y - prev
+        if dy == 0 { return }
+        let dir = dy > 0 ? 1 : -1
+        if dir != scrollDir {
+            scrollDir = dir
+            anchorOffset = prev
+        }
+        let moved = y - anchorOffset
+        if moved > 30 && y > top + 40 {
             if !collapsed { collapsed = true }
-        } else if dy < -14 || y <= 0 {
+        } else if moved < -30 {
             if collapsed { collapsed = false }
         }
     }
