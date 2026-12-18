@@ -109,12 +109,35 @@ struct SettingsView: View {
 
                 Section {
                     Toggle("Блокировать рекламу и трекеры", isOn: $store.prefs.adBlock)
-                    Button("Очистить историю") { store.history.removeAll() }
-                    Button("Удалить cookie и данные сайтов", role: .destructive) { confirmClear = true }
+                    if store.prefs.adBlock {
+                        NavigationLink {
+                            AdAllowlistView()
+                        } label: {
+                            LabeledContent("Сайты-исключения", value: store.prefs.adAllowlist.isEmpty ? "нет" : "\(store.prefs.adAllowlist.count)")
+                        }
+                    }
+                    Toggle("Защита IP (WebRTC)", isOn: $store.prefs.blockWebRTC)
+                    Toggle("Только HTTPS", isOn: $store.prefs.httpsOnly)
+                    Toggle("JavaScript", isOn: $store.prefs.javascript)
+                    Toggle("Прятать частные вкладки", isOn: $store.prefs.hidePrivate)
+                    Toggle("Очищать после закрытия", isOn: $store.prefs.clearOnExit)
                 } header: {
                     Text("Конфиденциальность")
                 } footer: {
-                    Text("Блокировка работает по списку из 48 тысяч рекламных и следящих доменов, как в Android-версии.")
+                    Text("""
+                    Реклама и трекеры блокируются по списку из 48 тысяч доменов, как в Android-версии; исключение для сайта можно добавить и в меню «⋯».
+                    Защита IP не даёт сайтам узнать ваш настоящий адрес в обход VPN через WebRTC (видеозвонки в браузере при этом не работают).
+                    «Только HTTPS» открывает сайты по защищённому соединению; локальные адреса (роутер, CRM в мастерской) не трогает.
+                    Без JavaScript большинство современных сайтов не работает — выключайте только при необходимости.
+                    «Прятать частные вкладки» закрывает их шторкой в переключателе приложений.
+                    «Очищать после закрытия» стирает историю, cookie и вкладки, когда PulsNET закрыт (смахнут из переключателя приложений).
+                    Сторонние cookie и мошеннические сайты iOS блокирует сама.
+                    """)
+                }
+
+                Section {
+                    Button("Очистить историю") { store.history.removeAll() }
+                    Button("Удалить cookie и данные сайтов", role: .destructive) { confirmClear = true }
                 }
 
                 Section {
@@ -175,6 +198,16 @@ struct SettingsView: View {
             }
             .onChange(of: store.prefs.adBlock) { _, on in
                 AdBlock.shared.setEnabled(on)
+            }
+            .onChange(of: store.prefs.blockWebRTC) { _, on in
+                WebRTCShield.setEnabled(on)
+                browser.current?.reload()
+            }
+            .onChange(of: store.prefs.javascript) { _, _ in
+                browser.current?.reload()
+            }
+            .onChange(of: store.prefs.adAllowlist) { _, _ in
+                browser.applyAdAllowlist()
             }
             .confirmationDialog("Удалить cookie и данные всех сайтов? Придётся заново войти в аккаунты.",
                                 isPresented: $confirmClear, titleVisibility: .visible) {
@@ -247,5 +280,46 @@ struct SettingsView: View {
                 cityStatus = "Город не найден"
             }
         }
+    }
+}
+
+/// Сайты, где реклама не блокируется (если без неё сайт ломается).
+struct AdAllowlistView: View {
+    @EnvironmentObject var store: Store
+    @State private var input = ""
+
+    var body: some View {
+        Form {
+            Section {
+                HStack {
+                    TextField("например, example.ru", text: $input)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .onSubmit(add)
+                    Button("Добавить", action: add)
+                        .disabled(Browser.siteHost(input).isEmpty)
+                }
+            } footer: {
+                Text("На этих сайтах (и их поддоменах) реклама не блокируется. Сайт можно добавить и из меню «⋯», когда он открыт.")
+            }
+            if !store.prefs.adAllowlist.isEmpty {
+                Section("Исключения") {
+                    ForEach(store.prefs.adAllowlist, id: \.self) { h in
+                        Text(h)
+                    }
+                    .onDelete { store.prefs.adAllowlist.remove(atOffsets: $0) }
+                }
+            }
+        }
+        .navigationTitle("Сайты-исключения")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func add() {
+        let h = Browser.siteHost(input)
+        guard !h.isEmpty else { return }
+        if !store.prefs.adAllowlist.contains(h) { store.prefs.adAllowlist.append(h) }
+        input = ""
     }
 }

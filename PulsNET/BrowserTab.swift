@@ -19,6 +19,11 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     @Published var errorText: String?
     /// адрес, который не открылся: «Повторить» загружает его, а не прошлую страницу
     var failedURL: URL?
+    /// http-адрес, который мы подняли до https («Только HTTPS»); если https не открылся — можно открыть его
+    private var upgradedFrom: URL?
+    @Published var insecureURL: URL?
+    /// сайты, которые пользователь разрешил открывать без шифрования (до перезапуска)
+    static var allowedHTTP = Set<String>()
     @Published var snapshot: UIImage?
     @Published private(set) var hasWebView = false
 
@@ -170,6 +175,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         let major = UIDevice.current.systemVersion.split(separator: ".").first.map(String.init) ?? "17"
         config.applicationNameForUserAgent = "Version/\(major).0 Mobile/15E148 Safari/604.1"
         AdBlock.shared.attach(config.userContentController)
+        WebRTCShield.attach(config.userContentController)
 
         let w = WKWebView(frame: .zero, configuration: config)
         w.allowsBackForwardNavigationGestures = true
@@ -263,12 +269,41 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
 // MARK: - навигация
 
 extension BrowserTab: WKNavigationDelegate {
-    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
-        guard let url = navigationAction.request.url, let scheme = url.scheme?.lowercased() else { return .allow }
-        if ["http", "https", "about", "data", "blob", "file", "javascript"].contains(scheme) { return .allow }
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 preferences: WKWebpagePreferences) async -> (WKNavigationActionPolicy, WKWebpagePreferences) {
+        let prefs = browser?.store.prefs
+        preferences.allowsContentJavaScript = prefs?.javascript ?? true
+        guard let url = navigationAction.request.url, let scheme = url.scheme?.lowercased() else { return (.allow, preferences) }
+        // «Только HTTPS»: страницу по http открываем по https; локальные адреса (роутер, CRM) не трогаем
+        if scheme == "http", prefs?.httpsOnly == true, navigationAction.targetFrame?.isMainFrame ?? true,
+           let host = url.host?.lowercased(), !Self.isLocal(host), !Self.allowedHTTP.contains(host),
+           var c = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            c.scheme = "https"
+            if c.port == 80 { c.port = nil }
+            if let secure = c.url {
+                upgradedFrom = url
+                Task { @MainActor in webView.load(URLRequest(url: secure)) }
+                return (.cancel, preferences)
+            }
+        }
+        if ["http", "https", "about", "data", "blob", "file", "javascript"].contains(scheme) { return (.allow, preferences) }
         // tel:, mailto:, ссылки на App Store и другие приложения — открывает система
         _ = await UIApplication.shared.open(url)
-        return .cancel
+        return (.cancel, preferences)
+    }
+
+    static func isLocal(_ host: String) -> Bool {
+        if host == "localhost" || host.hasSuffix(".local") || host.hasSuffix(".lan") || !host.contains(".") { return true }
+        // IP-адреса почти никогда не имеют сертификата
+        return host.allSatisfy { $0.isNumber || $0 == "." || $0 == ":" }
+    }
+
+    /// открыть без шифрования сайт, у которого нет HTTPS
+    func openInsecure() {
+        guard let u = insecureURL, let h = u.host?.lowercased() else { return }
+        Self.allowedHTTP.insert(h)
+        insecureURL = nil
+        load(u)
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
@@ -278,6 +313,8 @@ extension BrowserTab: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        upgradedFrom = nil
+        insecureURL = nil
         resetDock()
     }
 
@@ -314,6 +351,12 @@ extension BrowserTab: WKNavigationDelegate {
         if e.domain == "WebKitErrorDomain" && (e.code == 102 || e.code == 204) { return }
         failedURL = e.userInfo[NSURLErrorFailingURLErrorKey] as? URL
         errorText = e.localizedDescription
+        if let up = upgradedFrom, failedURL == nil || failedURL?.host?.lowercased() == up.host?.lowercased() {
+            insecureURL = up
+            failedURL = up
+            errorText = "У сайта \(up.host ?? "") нет защищённого соединения (HTTPS), а в настройках включено «Только HTTPS»."
+            upgradedFrom = nil
+        }
     }
 }
 

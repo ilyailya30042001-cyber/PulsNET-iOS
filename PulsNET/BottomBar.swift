@@ -319,6 +319,17 @@ struct BottomBar: View {
                 } label: {
                     Label("Найти на странице", systemImage: "doc.text.magnifyingglass")
                 }
+                if store.prefs.adBlock, let host = url.host {
+                    Button {
+                        browser.toggleAdAllow(host)
+                    } label: {
+                        if browser.isAdAllowed(host) {
+                            Label("Блокировать рекламу здесь", systemImage: "hand.raised")
+                        } else {
+                            Label("Не блокировать рекламу здесь", systemImage: "hand.raised.slash")
+                        }
+                    }
+                }
                 Divider()
             }
             Button {

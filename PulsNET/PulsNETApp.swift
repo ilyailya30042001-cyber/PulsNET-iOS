@@ -1,4 +1,5 @@
 import SwiftUI
+import WebKit
 
 @main
 struct PulsNETApp: App {
@@ -8,6 +9,11 @@ struct PulsNETApp: App {
 
     init() {
         let s = Store()
+        // «Очищать после закрытия»: прошлый запуск не оставляет следов
+        if s.prefs.clearOnExit {
+            s.prefs.session = []
+            s.history = []
+        }
         _store = StateObject(wrappedValue: s)
         _browser = StateObject(wrappedValue: Browser(store: s))
         _lock = StateObject(wrappedValue: AppLock(store: s))
@@ -21,9 +27,14 @@ struct PulsNETApp: App {
                 .environmentObject(lock)
                 .environment(\.locale, Locale(identifier: "ru_RU"))
                 .task {
+                    if store.prefs.clearOnExit {
+                        await WKWebsiteDataStore.default().removeData(
+                            ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+                    }
                     VpnManager.shared.startIfNeeded()
+                    WebRTCShield.setEnabled(store.prefs.blockWebRTC)
                     AdBlock.shared.setEnabled(store.prefs.adBlock)
-                    await AdBlock.shared.load()
+                    await AdBlock.shared.setAllowlist(store.prefs.adAllowlist)
                 }
         }
     }

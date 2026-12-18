@@ -69,6 +69,17 @@ struct Prefs: Codable, Equatable {
     var weatherLon: Double = 37.6173
     var showFavorites: Bool = true
     var adBlock: Bool = true
+    /// сайты, где реклама не блокируется
+    var adAllowlist: [String] = []
+    /// защита IP от утечки через WebRTC
+    var blockWebRTC: Bool = true
+    /// открывать сайты только по HTTPS (если есть)
+    var httpsOnly: Bool = false
+    var javascript: Bool = true
+    /// прятать частные вкладки в переключателе приложений
+    var hidePrivate: Bool = true
+    /// стирать историю, cookie и вкладки после закрытия приложения
+    var clearOnExit: Bool = false
     /// вход по Face ID (имя поля осталось с версии 1.0)
     var lockEnabled: Bool = false
     /// вход по паролю PulsNET (хеш с солью)
@@ -107,6 +118,12 @@ struct Prefs: Codable, Equatable {
         weatherLon = (try? c.decodeIfPresent(Double.self, forKey: .weatherLon)) ?? d.weatherLon
         showFavorites = (try? c.decodeIfPresent(Bool.self, forKey: .showFavorites)) ?? d.showFavorites
         adBlock = (try? c.decodeIfPresent(Bool.self, forKey: .adBlock)) ?? d.adBlock
+        adAllowlist = (try? c.decodeIfPresent([String].self, forKey: .adAllowlist)) ?? d.adAllowlist
+        blockWebRTC = (try? c.decodeIfPresent(Bool.self, forKey: .blockWebRTC)) ?? d.blockWebRTC
+        httpsOnly = (try? c.decodeIfPresent(Bool.self, forKey: .httpsOnly)) ?? d.httpsOnly
+        javascript = (try? c.decodeIfPresent(Bool.self, forKey: .javascript)) ?? d.javascript
+        hidePrivate = (try? c.decodeIfPresent(Bool.self, forKey: .hidePrivate)) ?? d.hidePrivate
+        clearOnExit = (try? c.decodeIfPresent(Bool.self, forKey: .clearOnExit)) ?? d.clearOnExit
         lockEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .lockEnabled)) ?? d.lockEnabled
         lockHash = (try? c.decodeIfPresent(String.self, forKey: .lockHash)) ?? d.lockHash
         lockSalt = (try? c.decodeIfPresent(String.self, forKey: .lockSalt)) ?? d.lockSalt

@@ -47,6 +47,8 @@ struct RootView: View {
             // замок и «шторка» в переключателе приложений, чтобы не было видно открытых сайтов
             if lock.locked || (store.prefs.appLockActive && phase != .active) {
                 LockView().transition(.opacity)
+            } else if phase != .active && store.prefs.hidePrivate && browser.current?.isPrivate == true {
+                PrivateCover()
             }
         }
         .preferredColorScheme(store.prefs.theme.scheme)
@@ -109,7 +111,7 @@ struct TabContent: View {
                 StartPage(tab: tab)
                     .safeAreaPadding(.bottom, Chrome.barHeight)
             } else if let err = tab.errorText {
-                ErrorPage(text: err) { tab.retry() }
+                ErrorPage(text: err, insecure: tab.insecureURL == nil ? nil : { tab.openInsecure() }) { tab.retry() }
                     .safeAreaPadding(.bottom, Chrome.barHeight)
             } else if tab.pendingURL != nil {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -148,6 +150,7 @@ final class Keyboard: ObservableObject {
 
 struct ErrorPage: View {
     let text: String
+    var insecure: (() -> Void)? = nil
     let retry: () -> Void
 
     var body: some View {
@@ -164,6 +167,10 @@ struct ErrorPage: View {
             Button("Повторить", action: retry)
                 .buttonStyle(.borderedProminent)
                 .padding(.top, 6)
+            if let insecure {
+                Button("Всё равно открыть (без шифрования)", action: insecure)
+                    .font(.subheadline)
+            }
         }
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -208,6 +215,20 @@ struct TabZoomLayer: View {
                         .font(.system(size: 28, weight: .bold, design: design.fontDesign))
                         .foregroundStyle(.secondary)
                 }
+        }
+    }
+}
+
+/// Шторка частного режима в переключателе приложений: сайты частных вкладок не видны.
+struct PrivateCover: View {
+    var body: some View {
+        ZStack {
+            Color(red: 0.08, green: 0.08, blue: 0.09).ignoresSafeArea()
+            VStack(spacing: 12) {
+                Image(systemName: "eye.slash.fill").font(.system(size: 36, weight: .semibold))
+                Text("Частный доступ").font(.title3.bold())
+            }
+            .foregroundStyle(.white.opacity(0.85))
         }
     }
 }

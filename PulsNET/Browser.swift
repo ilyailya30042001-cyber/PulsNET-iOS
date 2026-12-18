@@ -32,6 +32,39 @@ final class Browser: ObservableObject {
         store.prefs.privateLock && !store.prefs.privateHash.isEmpty && !privateUnlocked
     }
 
+    // MARK: конфиденциальность
+
+    func isAdAllowed(_ host: String) -> Bool {
+        store.prefs.adAllowlist.contains(Self.siteHost(host))
+    }
+
+    /// реклама на этом сайте: разрешить / снова блокировать
+    func toggleAdAllow(_ host: String) {
+        let h = Self.siteHost(host)
+        guard !h.isEmpty else { return }
+        if let i = store.prefs.adAllowlist.firstIndex(of: h) {
+            store.prefs.adAllowlist.remove(at: i)
+        } else {
+            store.prefs.adAllowlist.append(h)
+        }
+        applyAdAllowlist()
+    }
+
+    func applyAdAllowlist() {
+        let list = store.prefs.adAllowlist
+        Task {
+            await AdBlock.shared.setAllowlist(list)
+            current?.reload()
+        }
+    }
+
+    static func siteHost(_ host: String) -> String {
+        var h = host.lowercased().trimmingCharacters(in: .whitespaces)
+        if let u = URL(string: h.contains("://") ? h : "https://" + h), let uh = u.host { h = uh.lowercased() }
+        if h.hasPrefix("www.") { h.removeFirst(4) }
+        return h
+    }
+
     /// уйти из заблокированных частных вкладок к обычным
     func leavePrivate() {
         if let t = tabList(isPrivate: false).last { select(t) } else { newTab() }
