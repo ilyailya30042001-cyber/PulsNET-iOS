@@ -256,11 +256,13 @@ final class VpnManager: ObservableObject {
         guard !servers.isEmpty, !pinging else { return }
         pinging = true
         defer { pinging = false }
-        // Пока VPN включён, ядро не даёт мерить задержку через Xray: меряем время соединения с сервером напрямую.
-        if isOn || state == .connecting {
-            await tcpPingAll()
-            return
-        }
+        // Как в ПК-версии: время соединения с сервером напрямую. Ядро Xray (pingBatch) не работает,
+        // пока VPN включён, и на части серверов не отвечает и без него.
+        await tcpPingAll()
+    }
+
+    /// задержка через ядро Xray (сейчас не используется, оставлено для проверки)
+    private func xrayPingAll() async {
         let list = servers
         var configs: [[String: Any]] = []
         var ids: [UUID] = []
