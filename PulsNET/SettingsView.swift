@@ -51,6 +51,14 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    AppIconPicker()
+                } header: {
+                    Text("Значок приложения")
+                } footer: {
+                    Text("Как в Android-версии. iOS покажет сообщение, что значок изменён.")
+                }
+
+                Section {
                     PhotosPicker(selection: $photo, matching: .images) {
                         Label(store.wallpaper == nil ? "Выбрать картинку" : "Сменить картинку", systemImage: "photo")
                     }

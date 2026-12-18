@@ -8,8 +8,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.2"
-    CURRENT_PROJECT_VERSION: "3"
+    MARKETING_VERSION: "1.3"
+    CURRENT_PROJECT_VERSION: "4"
     CODE_SIGN_STYLE: Automatic
 targets:
   PulsNET:
@@ -50,6 +50,9 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.pulsnet.browser
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # сменные значки: все наборы AppIcon-* попадают в приложение
+        ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "AppIcon-Nothing AppIcon-NothingLight AppIcon-Midnight AppIcon-Sunset"
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         INFOPLIST_KEY_CFBundleDisplayName: PulsNET
         OTHER_LDFLAGS: "$(inherited) -lresolv"
