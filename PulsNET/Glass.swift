@@ -79,21 +79,8 @@ private struct PanelBackground<S: Shape>: ViewModifier {
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        let dark = scheme == .dark
-        switch design {
-        case .glass:
-            liquid(content)
-        case .dots:
-            // плоская монохромная плашка с тонкой обводкой
-            content
-                .background(dark ? Color(white: 0.067) : .white, in: shape)
-                .overlay(shape.stroke(dark ? Color(white: 0.2) : Color(white: 0.82), lineWidth: 1))
-        case .material:
-            // матовая тональная плашка, мягкая тень
-            content
-                .background((dark ? Color(red: 0.169, green: 0.161, blue: 0.188) : Color(red: 0.925, green: 0.902, blue: 0.941)).opacity(0.96), in: shape)
-                .shadow(color: .black.opacity(0.14), radius: 6, y: 2)
-        }
+        // нижняя панель во всех оформлениях — «жидкое стекло»; цвета и шрифты задаёт само оформление
+        liquid(content)
     }
 
     @ViewBuilder

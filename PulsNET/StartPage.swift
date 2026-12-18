@@ -56,6 +56,8 @@ struct StartPage: View {
                 .ignoresSafeArea()
         } else if tab.isPrivate {
             Color(red: 0.10, green: 0.10, blue: 0.12).ignoresSafeArea()
+        } else if store.prefs.stockWallpaper {
+            DotsWallpaper(dark: systemScheme == .dark).ignoresSafeArea()
         } else {
             design.background(systemScheme).ignoresSafeArea()
         }
@@ -200,5 +202,37 @@ struct StartPage: View {
         let host = URL(string: url)?.host ?? url
         let sum = host.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0x7fffffff }
         return palette[sum % palette.count]
+    }
+}
+
+/// Стандартный фон стартовой страницы: сетка точек, как дот-матрица.
+/// Светлая тема — светлый фон и серые точки, тёмная — чёрный фон и тёмно-серые точки.
+/// Ближе к центру сверху точки чуть крупнее — мягкое «свечение».
+struct DotsWallpaper: View {
+    let dark: Bool
+
+    var body: some View {
+        Canvas { ctx, size in
+            let bg = dark ? Color(white: 0.04) : Color(white: 0.955)
+            ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(bg))
+            let step: CGFloat = 16
+            let center = CGPoint(x: size.width / 2, y: size.height * 0.28)
+            let reach = max(size.width, size.height) * 0.75
+            let dot = dark ? Color(white: 0.24) : Color(white: 0.78)
+            var y = step / 2
+            while y < size.height {
+                var x = step / 2
+                while x < size.width {
+                    let d = hypot(x - center.x, y - center.y) / reach
+                    let k = max(0, 1 - d)
+                    let r = 0.9 + 1.1 * k
+                    let rect = CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2)
+                    ctx.fill(Path(ellipseIn: rect), with: .color(dot.opacity(0.45 + 0.55 * k)))
+                    x += step
+                }
+                y += step
+            }
+        }
+        .drawingGroup()
     }
 }

@@ -59,6 +59,7 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Toggle("Стандартный фон: точки", isOn: $store.prefs.stockWallpaper)
                     PhotosPicker(selection: $photo, matching: .images) {
                         Label(store.wallpaper == nil ? "Выбрать картинку" : "Сменить картинку", systemImage: "photo")
                     }

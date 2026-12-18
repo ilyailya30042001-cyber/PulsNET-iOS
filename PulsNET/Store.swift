@@ -59,6 +59,8 @@ struct Prefs: Codable, Equatable {
     var crmURL: String = ""
     var wallpaperOn: Bool = false
     var wallpaperDim: Bool = true
+    /// стандартный фон стартовой страницы — точки (светлые / тёмные по теме)
+    var stockWallpaper: Bool = true
     var showClock: Bool = true
     var showWeather: Bool = true
     var showCurrency: Bool = true
@@ -108,6 +110,7 @@ struct Prefs: Codable, Equatable {
         crmURL = (try? c.decodeIfPresent(String.self, forKey: .crmURL)) ?? d.crmURL
         wallpaperOn = (try? c.decodeIfPresent(Bool.self, forKey: .wallpaperOn)) ?? d.wallpaperOn
         wallpaperDim = (try? c.decodeIfPresent(Bool.self, forKey: .wallpaperDim)) ?? d.wallpaperDim
+        stockWallpaper = (try? c.decodeIfPresent(Bool.self, forKey: .stockWallpaper)) ?? d.stockWallpaper
         showClock = (try? c.decodeIfPresent(Bool.self, forKey: .showClock)) ?? d.showClock
         showWeather = (try? c.decodeIfPresent(Bool.self, forKey: .showWeather)) ?? d.showWeather
         showCurrency = (try? c.decodeIfPresent(Bool.self, forKey: .showCurrency)) ?? d.showCurrency
