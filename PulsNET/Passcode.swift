@@ -142,6 +142,8 @@ struct PasscodeEntry: View {
     let kind: PassKind
     var biometricIcon: String? = nil
     var onBiometric: (() -> Void)? = nil
+    /// своя подпись «Неверный пароль» (экран входа пишет сообщение сам)
+    var showsError = true
     let check: (String) -> Bool
 
     @State private var password = ""
@@ -175,7 +177,7 @@ struct PasscodeEntry: View {
                 }
                 .offset(x: shake)
                 .frame(maxWidth: 360)
-                if wrong {
+                if wrong && showsError {
                     Text("Неверный пароль").font(.footnote).foregroundStyle(.red)
                 }
                 if let icon = biometricIcon, let onBiometric {
@@ -212,11 +214,14 @@ struct PasscodeEntry: View {
 /// Шаги: текущий пароль (при смене/снятии) → новый → ещё раз.
 struct PasswordSheet: View {
     enum Mode: String, Identifiable {
-        case set, change, disable, appSet, appChange, appDisable
+        case set, change, disable, appSet, appChange, appDisable, duressSet, duressDisable
         var id: String { rawValue }
         var isApp: Bool { [.appSet, .appChange, .appDisable].contains(self) }
+        var isDuress: Bool { self == .duressSet || self == .duressDisable }
+        /// проверяется пароль входа (а не частных вкладок)
+        var usesAppPassword: Bool { isApp || isDuress }
         var needsCurrent: Bool { ![.set, .appSet].contains(self) }
-        var isDisable: Bool { self == .disable || self == .appDisable }
+        var isDisable: Bool { [.disable, .appDisable, .duressDisable].contains(self) }
     }
 
     private enum Step { case current, new, confirm }
@@ -234,7 +239,7 @@ struct PasswordSheet: View {
     @State private var error = ""
     @State private var padID = UUID()
 
-    private var currentKind: PassKind { mode.isApp ? store.prefs.lockKind : store.prefs.privateKind }
+    private var currentKind: PassKind { mode.usesAppPassword ? store.prefs.lockKind : store.prefs.privateKind }
 
     var body: some View {
         NavigationStack {
@@ -243,7 +248,7 @@ struct PasswordSheet: View {
                     .font(.title3.weight(.semibold))
                     .multilineTextAlignment(.center)
                     .padding(.top, 24)
-                if step == .new {
+                if step == .new && !mode.isDuress {
                     Picker("Вид", selection: $kind) {
                         ForEach(PassKind.allCases) { Text($0.title).tag($0) }
                     }
@@ -258,7 +263,9 @@ struct PasswordSheet: View {
                 entry
                 Spacer(minLength: 0)
                 if step == .new {
-                    Text("Хранится только на этом телефоне в виде хеша. Если забыть, защиту можно снять только удалив приложение.")
+                    Text(mode.isDuress
+                         ? "Если ввести его на экране входа вместо пароля, PulsNET молча удалит все данные и откроется пустым."
+                         : "Хранится только на этом телефоне в виде хеша. Если забыть, защиту можно снять только удалив приложение.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -277,7 +284,8 @@ struct PasswordSheet: View {
         }
         .onAppear {
             step = mode.needsCurrent ? .current : .new
-            kind = mode.isApp ? (store.prefs.hasLockPassword ? store.prefs.lockKind : .pin4)
+            kind = mode.isDuress ? store.prefs.lockKind
+                : mode.isApp ? (store.prefs.hasLockPassword ? store.prefs.lockKind : .pin4)
                 : (store.prefs.privateHash.isEmpty ? .pin4 : store.prefs.privateKind)
         }
     }
@@ -312,8 +320,10 @@ struct PasswordSheet: View {
 
     private var prompt: String {
         switch step {
-        case .current: return mode.isApp ? "Введите текущий пароль входа" : "Введите текущий пароль частных вкладок"
-        case .new: return kind.digits != nil ? "Придумайте код из \(kind.digits!) цифр" : "Придумайте пароль"
+        case .current: return mode.usesAppPassword ? "Введите текущий пароль входа" : "Введите текущий пароль частных вкладок"
+        case .new:
+            if mode.isDuress { return kind.digits != nil ? "Код-ловушка из \(kind.digits!) цифр" : "Придумайте пароль-ловушку" }
+            return kind.digits != nil ? "Придумайте код из \(kind.digits!) цифр" : "Придумайте пароль"
         case .confirm: return "Повторите код"
         }
     }
@@ -324,6 +334,8 @@ struct PasswordSheet: View {
         case .appSet: return "Пароль входа"
         case .change, .appChange: return "Смена пароля"
         case .disable, .appDisable: return "Снять пароль"
+        case .duressSet: return "Пароль-ловушка"
+        case .duressDisable: return "Удалить ловушку"
         }
     }
 
@@ -337,7 +349,7 @@ struct PasswordSheet: View {
     private func handle(_ code: String) -> Bool {
         switch step {
         case .current:
-            let ok = mode.isApp ? store.prefs.checkLockPassword(code) : store.prefs.checkPrivatePassword(code)
+            let ok = mode.usesAppPassword ? store.prefs.checkLockPassword(code) : store.prefs.checkPrivatePassword(code)
             guard ok else {
                 error = "Неверный пароль"
                 current = ""
@@ -382,8 +394,30 @@ struct PasswordSheet: View {
         save(text1)
     }
 
+    /// придумать заново: ошибка и снова первый шаг
+    private func retry(_ message: String) {
+        error = message
+        first = ""
+        text1 = ""
+        text2 = ""
+        step = .new
+        padID = UUID()
+    }
+
     private func save(_ secret: String) {
-        if mode.isApp {
+        if mode.isDuress {
+            guard !store.prefs.checkLockPassword(secret) else {
+                retry("Ловушка должна отличаться от пароля входа")
+                return
+            }
+            store.prefs.setDuressPassword(secret)
+        } else if mode.isApp {
+            guard !store.prefs.checkDuressPassword(secret) else {
+                retry("Совпадает с паролем-ловушкой")
+                return
+            }
+            // ловушка набирается тем же способом, что и пароль: при смене вида её придётся задать заново
+            if kind != store.prefs.lockKind { store.prefs.setDuressPassword(nil) }
             store.prefs.setLockPassword(secret)
             store.prefs.lockKind = kind
         } else {
@@ -396,10 +430,10 @@ struct PasswordSheet: View {
     }
 
     private func disable() {
-        if mode.isApp {
-            store.prefs.lockHash = ""
-            store.prefs.lockSalt = ""
-            store.prefs.lockBoth = false
+        if mode.isDuress {
+            store.prefs.setDuressPassword(nil)
+        } else if mode.isApp {
+            store.prefs.clearLockPassword()
         } else {
             store.prefs.privateLock = false
             store.prefs.privateHash = ""

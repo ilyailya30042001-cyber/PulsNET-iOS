@@ -209,6 +209,21 @@ final class Browser: ObservableObject {
         for t in tabList(isPrivate: isPrivate) { close(t) }
     }
 
+    /// Удаление всех данных: закрыть все вкладки (и частные) и начать с одной пустой.
+    func wipeAll() {
+        editing = false
+        sheet = nil
+        showTabs = false
+        overviewShown = false
+        zoom = nil
+        for t in tabs { t.tearDown() }
+        BrowserTab.resetPrivateStore()
+        privateUnlocked = false
+        let t = BrowserTab(isPrivate: false, browser: self)
+        tabs = [t]
+        currentID = t.id
+    }
+
     // MARK: обзор вкладок с анимацией как в Safari
 
     func openTabsOverview() {

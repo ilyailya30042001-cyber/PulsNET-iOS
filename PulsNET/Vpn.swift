@@ -484,6 +484,18 @@ final class VpnManager: ObservableObject {
         return Reply(success: obj["success"] as? Bool ?? false, data: obj["data"], error: obj["error"] as? String ?? "")
     }
 
+    /// Удаление всех данных: отключиться и забыть серверы и подписки.
+    func wipe() async {
+        await disconnect()
+        servers = []
+        subscriptions = []
+        pings = [:]
+        checkText = nil
+        selectedID = nil
+        autoConnect = false
+        try? FileManager.default.removeItem(at: Self.fileURL)
+    }
+
     // MARK: файл
 
     private static var fileURL: URL { Store.fileURL("vpn.json") }

@@ -1,5 +1,6 @@
 import SwiftUI
 import LocalAuthentication
+import WebKit
 
 /// Замок PulsNET: Face ID / Touch ID, свой пароль или оба сразу.
 /// - только Face ID: при неудаче можно ввести код телефона (как раньше);
@@ -10,8 +11,19 @@ final class AppLock: ObservableObject {
     @Published var locked: Bool
     /// в режиме «оба» Face ID уже пройден, остаётся пароль
     @Published var faceOK = false
+    /// сообщение после неверного пароля (сколько попыток осталось)
+    @Published var wrongText: String?
     private var inProgress = false
     private let store: Store
+    /// удаление всех данных (пароль-ловушка или исчерпаны попытки); задаёт PulsNETApp
+    var onWipe: (() async -> Void)?
+
+    /// Неверные пароли подряд. Отдельно от настроек и пишется сразу: перезапуском приложения не сбросить.
+    private static let failsKey = "pulsnet.lockFails"
+    var fails: Int {
+        get { UserDefaults.standard.integer(forKey: Self.failsKey) }
+        set { UserDefaults.standard.set(newValue, forKey: Self.failsKey); UserDefaults.standard.synchronize() }
+    }
 
     init(store: Store) {
         self.store = store
@@ -71,15 +83,54 @@ final class AppLock: ObservableObject {
                 : await Self.authenticate(reason: "Вход в PulsNET")
             inProgress = false
             guard ok else { return }
+            if !requireBoth { fails = 0 }
             if requireBoth { faceOK = true } else { open() }
         }
     }
 
+    /// Проверка пароля. Ловушка или последняя неверная попытка — удаление всех данных,
+    /// после него PulsNET открывается пустым, как после установки.
     func check(password: String) -> Bool {
-        guard store.prefs.checkLockPassword(password) else { return false }
-        if requireBoth && !faceOK { return false }
-        open()
-        return true
+        let p = store.prefs
+        if p.checkDuressPassword(password) {
+            wipe()
+            return true
+        }
+        if p.checkLockPassword(password) {
+            if requireBoth && !faceOK { return false }
+            fails = 0
+            wrongText = nil
+            open()
+            return true
+        }
+        let n = fails + 1
+        fails = n
+        let limit = p.wipeAfter
+        if limit > 0 && n >= limit {
+            wipe()
+            return true
+        }
+        let word = p.lockKind.digits != nil ? "Неверный код" : "Неверный пароль"
+        if limit > 0 {
+            let left = limit - n
+            wrongText = left == 1
+                ? "\(word). Ещё одна ошибка — и все данные PulsNET будут удалены"
+                : "\(word). Осталось попыток: \(left)"
+        } else {
+            wrongText = word
+        }
+        return false
+    }
+
+    private func wipe() {
+        inProgress = true
+        Task { @MainActor in
+            await onWipe?()
+            fails = 0
+            wrongText = nil
+            inProgress = false
+            open()
+        }
     }
 
     private func open() {
@@ -115,12 +166,17 @@ struct LockView: View {
                     Text(subtitle)
                         .font(.subheadline)
                         .foregroundStyle(.white.opacity(0.6))
-                        .padding(.bottom, 10)
+                    Text(lock.wrongText ?? " ")
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .multilineTextAlignment(.center)
+                        .padding(.bottom, 4)
                     if lock.showsPassword {
                         PasscodeEntry(
                             kind: store.prefs.lockKind,
                             biometricIcon: lock.showsFaceID ? AppLock.biometryIcon : nil,
-                            onBiometric: lock.showsFaceID ? { lock.unlock() } : nil
+                            onBiometric: lock.showsFaceID ? { lock.unlock() } : nil,
+                            showsError: false
                         ) { code in lock.check(password: code) }
                         .id(lock.faceOK)
                     } else if lock.showsFaceID {
@@ -152,5 +208,37 @@ struct LockView: View {
             return store.prefs.lockKind.digits != nil ? "Введите код" : "Введите пароль"
         }
         return "Вход по \(AppLock.biometryName)"
+    }
+}
+
+/// Удаление всех данных PulsNET: вкладки, закладки, история, настройки, пароли, фон, серверы и подписки VPN,
+/// cookie и данные сайтов. Приложение остаётся открытым — пустым, как после установки.
+/// Файлы, сохранённые в «Файлы» телефона, и выбранный значок не трогаются.
+@MainActor
+enum DataWipe {
+    static func run(store: Store, browser: Browser) async {
+        browser.wipeAll()
+        await VpnManager.shared.wipe()
+        await WKWebsiteDataStore.default().removeData(
+            ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+        HTTPCookieStorage.shared.removeCookies(since: .distantPast)
+        URLCache.shared.removeAllCachedResponses()
+        let fm = FileManager.default
+        var dirs = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+        dirs += fm.urls(for: .documentDirectory, in: .userDomainMask)
+        dirs.append(fm.temporaryDirectory)
+        for dir in dirs {
+            for item in (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [] {
+                try? fm.removeItem(at: item)
+            }
+        }
+        if let id = Bundle.main.bundleIdentifier {
+            UserDefaults.standard.removePersistentDomain(forName: id)
+            UserDefaults.standard.synchronize()
+        }
+        store.resetAll()
+        WebRTCShield.setEnabled(store.prefs.blockWebRTC)
+        AdBlock.shared.setEnabled(store.prefs.adBlock)
+        await AdBlock.shared.setAllowlist(store.prefs.adAllowlist)
     }
 }

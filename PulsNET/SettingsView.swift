@@ -160,6 +160,21 @@ struct SettingsView: View {
                     if store.prefs.hasLockPassword && store.prefs.lockEnabled {
                         Toggle("Требовать и \(AppLock.biometryName), и пароль", isOn: $store.prefs.lockBoth)
                     }
+                    if store.prefs.hasLockPassword {
+                        Picker("Удалять данные", selection: $store.prefs.wipeAfter) {
+                            Text("Не удалять").tag(0)
+                            Text("После 1 ошибки").tag(1)
+                            Text("После 3 ошибок").tag(3)
+                            Text("После 5 ошибок").tag(5)
+                            Text("После 10 ошибок").tag(10)
+                        }
+                        if store.prefs.hasDuress {
+                            Button("Сменить пароль-ловушку") { passwordSheet = .duressSet }
+                            Button("Удалить пароль-ловушку", role: .destructive) { passwordSheet = .duressDisable }
+                        } else {
+                            Button("Задать пароль-ловушку") { passwordSheet = .duressSet }
+                        }
+                    }
                 } header: {
                     Text("Вход в PulsNET")
                 } footer: {
@@ -259,6 +274,14 @@ struct SettingsView: View {
         }
         if p.appLockActive {
             s += " PulsNET закрывается при сворачивании, а в переключателе приложений не видно открытых сайтов."
+        }
+        if p.hasLockPassword {
+            if p.wipeAfter > 0 {
+                s += " После \(p.wipeAfter) неверн\(p.wipeAfter == 1 ? "ого пароля" : "ых паролей") подряд все данные PulsNET удаляются."
+            }
+            s += p.hasDuress
+                ? " Пароль-ловушка задан: если ввести его вместо пароля, PulsNET молча удалит всё и откроется пустым."
+                : " Пароль-ловушка, введённый вместо пароля, молча удаляет все данные PulsNET."
         }
         if !AppLock.available { s += " Для \(bio) задайте код-пароль телефона в настройках iOS." }
         return s

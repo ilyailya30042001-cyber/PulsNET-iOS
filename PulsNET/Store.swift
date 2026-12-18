@@ -104,6 +104,11 @@ struct Prefs: Codable, Equatable {
     var lockSalt: String = ""
     /// включены и Face ID, и пароль: требовать оба
     var lockBoth: Bool = false
+    /// пароль-ловушка (того же вида, что и пароль входа): удаляет все данные PulsNET
+    var duressHash: String = ""
+    var duressSalt: String = ""
+    /// после скольких неверных паролей подряд удалять данные; 0 — не удалять
+    var wipeAfter: Int = 0
     /// вид пароля входа и частных вкладок (у паролей из 1.1 — обычный пароль)
     var lockKind: PassKind = .text
     var privateKind: PassKind = .text
@@ -152,6 +157,9 @@ struct Prefs: Codable, Equatable {
         lockHash = (try? c.decodeIfPresent(String.self, forKey: .lockHash)) ?? d.lockHash
         lockSalt = (try? c.decodeIfPresent(String.self, forKey: .lockSalt)) ?? d.lockSalt
         lockBoth = (try? c.decodeIfPresent(Bool.self, forKey: .lockBoth)) ?? d.lockBoth
+        duressHash = (try? c.decodeIfPresent(String.self, forKey: .duressHash)) ?? d.duressHash
+        duressSalt = (try? c.decodeIfPresent(String.self, forKey: .duressSalt)) ?? d.duressSalt
+        wipeAfter = (try? c.decodeIfPresent(Int.self, forKey: .wipeAfter)) ?? d.wipeAfter
         lockKind = (try? c.decodeIfPresent(PassKind.self, forKey: .lockKind)) ?? d.lockKind
         privateKind = (try? c.decodeIfPresent(PassKind.self, forKey: .privateKind)) ?? d.privateKind
         design = (try? c.decodeIfPresent(Design.self, forKey: .design)) ?? d.design
@@ -179,6 +187,27 @@ struct Prefs: Codable, Equatable {
 
     func checkLockPassword(_ password: String) -> Bool {
         hasLockPassword && Self.hash(password, salt: lockSalt) == lockHash
+    }
+
+    var hasDuress: Bool { !duressHash.isEmpty }
+
+    mutating func setDuressPassword(_ password: String?) {
+        guard let password else { duressHash = ""; duressSalt = ""; return }
+        duressSalt = UUID().uuidString
+        duressHash = Self.hash(password, salt: duressSalt)
+    }
+
+    func checkDuressPassword(_ password: String) -> Bool {
+        hasDuress && Self.hash(password, salt: duressSalt) == duressHash
+    }
+
+    /// снять пароль входа вместе с ловушкой и удалением данных
+    mutating func clearLockPassword() {
+        lockHash = ""
+        lockSalt = ""
+        lockBoth = false
+        setDuressPassword(nil)
+        wipeAfter = 0
     }
 
     // MARK: пароль частных вкладок
@@ -259,6 +288,14 @@ final class Store: ObservableObject {
         }
         history.insert(HistoryItem(title: title.isEmpty ? (url.host ?? s) : title, url: s, date: Date()), at: 0)
         if history.count > 1000 { history.removeLast(history.count - 1000) }
+    }
+
+    /// Полное удаление: всё в памяти — как у только что установленного приложения.
+    func resetAll() {
+        prefs = Prefs()
+        bookmarks = []
+        history = []
+        wallpaper = nil
     }
 
     // MARK: фон стартовой страницы

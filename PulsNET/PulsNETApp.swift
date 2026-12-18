@@ -14,9 +14,15 @@ struct PulsNETApp: App {
             s.prefs.session = []
             s.history = []
         }
+        let b = Browser(store: s)
+        let l = AppLock(store: s)
+        l.onWipe = { [weak s, weak b] in
+            guard let s, let b else { return }
+            await DataWipe.run(store: s, browser: b)
+        }
         _store = StateObject(wrappedValue: s)
-        _browser = StateObject(wrappedValue: Browser(store: s))
-        _lock = StateObject(wrappedValue: AppLock(store: s))
+        _browser = StateObject(wrappedValue: b)
+        _lock = StateObject(wrappedValue: l)
     }
 
     var body: some Scene {
