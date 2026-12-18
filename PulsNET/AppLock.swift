@@ -100,81 +100,57 @@ final class AppLock: ObservableObject {
 
 struct LockView: View {
     @EnvironmentObject var lock: AppLock
-    @State private var password = ""
-    @State private var wrong = false
-    @State private var shake: CGFloat = 0
-    @FocusState private var focused: Bool
+    @EnvironmentObject var store: Store
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            VStack(spacing: 18) {
+            VStack(spacing: 14) {
+                Spacer(minLength: 12)
                 Image(systemName: "lock.fill")
-                    .font(.system(size: 44, weight: .semibold))
+                    .font(.system(size: 30, weight: .semibold))
                 Text("PulsNET")
-                    .font(.system(size: 34, weight: .bold))
-                if lock.requireBoth {
-                    Text(lock.faceOK ? "Шаг 2 из 2: пароль" : "Шаг 1 из 2: \(AppLock.biometryName)")
+                    .font(.system(size: 30, weight: .bold))
+                if lock.locked {
+                    Text(subtitle)
                         .font(.subheadline)
                         .foregroundStyle(.white.opacity(0.6))
-                }
-                if lock.locked && lock.showsPassword {
-                    HStack(spacing: 10) {
-                        SecureField("Пароль", text: $password)
-                            .focused($focused)
-                            .submitLabel(.go)
-                            .onSubmit(check)
-                            .padding(.horizontal, 16)
-                            .frame(height: 48)
-                            .background(Capsule().fill(Color.white.opacity(0.12)))
-                            .overlay(Capsule().stroke(wrong ? Color.red : .clear, lineWidth: 1.5))
-                        Button(action: check) {
-                            Image(systemName: "arrow.right")
-                                .font(.system(size: 18, weight: .bold))
-                                .frame(width: 48, height: 48)
-                                .background(Circle().fill(Color.white.opacity(0.22)))
+                        .padding(.bottom, 10)
+                    if lock.showsPassword {
+                        PasscodeEntry(
+                            kind: store.prefs.lockKind,
+                            biometricIcon: lock.showsFaceID ? AppLock.biometryIcon : nil,
+                            onBiometric: lock.showsFaceID ? { lock.unlock() } : nil
+                        ) { code in lock.check(password: code) }
+                        .id(lock.faceOK)
+                    } else if lock.showsFaceID {
+                        Button {
+                            lock.unlock()
+                        } label: {
+                            Label("Войти: \(AppLock.biometryName)", systemImage: AppLock.biometryIcon)
+                                .font(.headline)
+                                .padding(.horizontal, 22)
+                                .padding(.vertical, 12)
                         }
-                        .buttonStyle(.plain)
-                        .disabled(password.isEmpty)
-                    }
-                    .offset(x: shake)
-                    .frame(maxWidth: 340)
-                    if wrong {
-                        Text("Неверный пароль").font(.footnote).foregroundStyle(.red)
+                        .buttonStyle(.borderedProminent)
+                        .tint(.white.opacity(0.18))
                     }
                 }
-                if lock.locked && lock.showsFaceID {
-                    Button {
-                        lock.unlock()
-                    } label: {
-                        Label("Войти: \(AppLock.biometryName)", systemImage: AppLock.biometryIcon)
-                            .font(.headline)
-                            .padding(.horizontal, 22)
-                            .padding(.vertical, 12)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.white.opacity(0.18))
-                }
+                Spacer(minLength: 12)
             }
             .foregroundStyle(.white)
             .padding(.horizontal, 28)
         }
         .environment(\.colorScheme, .dark)
-        .onChange(of: lock.faceOK) { _, ok in if ok { focused = true } }
-        .onAppear { if lock.locked && !lock.usesFaceID { focused = true } }
     }
 
-    private func check() {
-        if lock.check(password: password) {
-            password = ""
-            wrong = false
-            focused = false
-        } else {
-            wrong = true
-            password = ""
-            UINotificationFeedbackGenerator().notificationOccurred(.error)
-            withAnimation(.linear(duration: 0.06).repeatCount(5, autoreverses: true)) { shake = 10 }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { shake = 0 }
+    private var subtitle: String {
+        if lock.requireBoth {
+            return lock.faceOK ? "Шаг 2 из 2: введите код" : "Шаг 1 из 2: \(AppLock.biometryName)"
         }
+        if lock.showsPassword {
+            return store.prefs.lockKind.digits != nil ? "Введите код" : "Введите пароль"
+        }
+        return "Вход по \(AppLock.biometryName)"
     }
 }

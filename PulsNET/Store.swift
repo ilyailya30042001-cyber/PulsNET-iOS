@@ -76,6 +76,9 @@ struct Prefs: Codable, Equatable {
     var lockSalt: String = ""
     /// включены и Face ID, и пароль: требовать оба
     var lockBoth: Bool = false
+    /// вид пароля входа и частных вкладок (у паролей из 1.1 — обычный пароль)
+    var lockKind: PassKind = .text
+    var privateKind: PassKind = .text
     var design: Design = .glass
     /// защита частных вкладок: пароль (хеш с солью) и, по желанию, Face ID
     var privateLock: Bool = false
@@ -108,6 +111,8 @@ struct Prefs: Codable, Equatable {
         lockHash = (try? c.decodeIfPresent(String.self, forKey: .lockHash)) ?? d.lockHash
         lockSalt = (try? c.decodeIfPresent(String.self, forKey: .lockSalt)) ?? d.lockSalt
         lockBoth = (try? c.decodeIfPresent(Bool.self, forKey: .lockBoth)) ?? d.lockBoth
+        lockKind = (try? c.decodeIfPresent(PassKind.self, forKey: .lockKind)) ?? d.lockKind
+        privateKind = (try? c.decodeIfPresent(PassKind.self, forKey: .privateKind)) ?? d.privateKind
         design = (try? c.decodeIfPresent(Design.self, forKey: .design)) ?? d.design
         privateLock = (try? c.decodeIfPresent(Bool.self, forKey: .privateLock)) ?? d.privateLock
         privateHash = (try? c.decodeIfPresent(String.self, forKey: .privateHash)) ?? d.privateHash
