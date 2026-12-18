@@ -460,13 +460,56 @@ struct SideBar: View {
     }
 }
 
-/// Режим «кнопка слева внизу»: на сайте строка свёрнута в круглую кнопку; нажатие открывает её на 3 секунды.
+/// Режим «плавающая кнопка»: на сайте строка свёрнута в круглую кнопку; нажатие открывает её на 3 секунды.
+/// Кнопку можно перетащить: она прилипает к ближайшему боковому краю, место запоминается (как AssistiveTouch).
 struct CornerButton: View {
     @ObservedObject var tab: BrowserTab
     @EnvironmentObject var browser: Browser
+    @EnvironmentObject var store: Store
     @ObservedObject private var vpn = VpnManager.shared
+    @State private var drag: CGSize = .zero
+    @State private var dragging = false
+
+    private let size: CGFloat = 48
+    private let margin: CGFloat = 14
 
     var body: some View {
+        GeometryReader { g in
+            let r = size / 2
+            let travel = max(1, g.size.height - size - 8)
+            let x = store.prefs.floatRight ? g.size.width - margin - r : margin + r
+            let y = r + 4 + travel * CGFloat(min(max(store.prefs.floatY, 0), 1))
+            button
+                .scaleEffect(dragging ? 1.12 : 1)
+                .shadow(color: .black.opacity(dragging ? 0.25 : 0), radius: 10, y: 4)
+                .position(x: x + drag.width, y: y + drag.height)
+                .highPriorityGesture(
+                    DragGesture(minimumDistance: 6)
+                        .onChanged { v in
+                            if !dragging {
+                                dragging = true
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            }
+                            drag = v.translation
+                        }
+                        .onEnded { v in
+                            let endX = x + v.predictedEndTranslation.width * 0.3 + v.translation.width * 0.7
+                            let endY = y + v.translation.height
+                            let right = endX > g.size.width / 2
+                            let fy = Double(min(max((endY - r - 4) / travel, 0), 1))
+                            withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) {
+                                store.prefs.floatRight = right
+                                store.prefs.floatY = fy
+                                drag = .zero
+                                dragging = false
+                            }
+                            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                        }
+                )
+        }
+    }
+
+    private var button: some View {
         Button {
             browser.showBarTemporarily()
         } label: {
@@ -482,14 +525,11 @@ struct CornerButton: View {
                         .padding(3)
                 }
             }
-            .frame(width: 48, height: 48)
+            .frame(width: size, height: size)
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .glass(Circle())
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.leading, 14)
-        .padding(.bottom, 4)
     }
 
     private var glyph: String {

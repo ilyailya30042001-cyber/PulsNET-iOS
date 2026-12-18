@@ -34,7 +34,7 @@ struct RootView: View {
                                 SideBar(tab: tab, side: browser.barSide)
                             } else if mode == .button && !browser.barShown && !browser.editing && !tab.showsStart {
                                 CornerButton(tab: tab)
-                                    .transition(.scale(scale: 0.6, anchor: .bottomLeading).combined(with: .opacity))
+                                    .transition(.scale(scale: 0.6, anchor: store.prefs.floatRight ? .bottomTrailing : .bottomLeading).combined(with: .opacity))
                             } else {
                                 BottomBar(tab: tab)
                                     .transition(.scale(scale: 0.9, anchor: .bottomLeading).combined(with: .opacity))
