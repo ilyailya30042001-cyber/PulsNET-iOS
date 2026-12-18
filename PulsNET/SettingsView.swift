@@ -38,6 +38,12 @@ struct SettingsView: View {
                 }
 
                 Section("Оформление") {
+                    Picker("Адресная строка", selection: $store.prefs.barPosition) {
+                        ForEach(BarPosition.allCases) { Text($0.title).tag($0) }
+                    }
+                    if store.prefs.barPosition != .button {
+                        Toggle("Сворачивать при прокрутке", isOn: $store.prefs.collapseOnScroll)
+                    }
                     Picker("Цвет", selection: $store.prefs.design) {
                         ForEach(Design.allCases) { d in
                             Text(d.title).tag(d)
@@ -206,6 +212,12 @@ struct SettingsView: View {
             }
             .onChange(of: store.prefs.javascript) { _, _ in
                 browser.current?.reload()
+            }
+            .onChange(of: store.prefs.barPosition) { _, _ in
+                browser.applyBarMode()
+            }
+            .onChange(of: store.prefs.collapseOnScroll) { _, on in
+                if !on { for t in browser.tabs { t.collapsed = false } }
             }
             .onChange(of: store.prefs.adAllowlist) { _, _ in
                 browser.applyAdAllowlist()

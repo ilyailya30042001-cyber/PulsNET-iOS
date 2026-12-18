@@ -52,6 +52,21 @@ enum ThemeMode: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// Где адресная строка: внизу, вверху или кнопкой в левом нижнем углу.
+enum BarPosition: String, Codable, CaseIterable, Identifiable {
+    case bottom, top, button
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .bottom: return "Внизу"
+        case .top: return "Вверху"
+        case .button: return "Кнопка слева внизу"
+        }
+    }
+}
+
 /// Настройки. Каждое поле читается через decodeIfPresent: новые поля в следующих версиях не ломают старые настройки.
 struct Prefs: Codable, Equatable {
     var searchEngine: SearchEngine = .google
@@ -93,6 +108,9 @@ struct Prefs: Codable, Equatable {
     var lockKind: PassKind = .text
     var privateKind: PassKind = .text
     var design: Design = .glass
+    var barPosition: BarPosition = .bottom
+    /// сворачивать строку в полоску при прокрутке вниз
+    var collapseOnScroll: Bool = true
     /// защита частных вкладок: пароль (хеш с солью) и, по желанию, Face ID
     var privateLock: Bool = false
     var privateHash: String = ""
@@ -134,6 +152,8 @@ struct Prefs: Codable, Equatable {
         lockKind = (try? c.decodeIfPresent(PassKind.self, forKey: .lockKind)) ?? d.lockKind
         privateKind = (try? c.decodeIfPresent(PassKind.self, forKey: .privateKind)) ?? d.privateKind
         design = (try? c.decodeIfPresent(Design.self, forKey: .design)) ?? d.design
+        barPosition = (try? c.decodeIfPresent(BarPosition.self, forKey: .barPosition)) ?? d.barPosition
+        collapseOnScroll = (try? c.decodeIfPresent(Bool.self, forKey: .collapseOnScroll)) ?? d.collapseOnScroll
         privateLock = (try? c.decodeIfPresent(Bool.self, forKey: .privateLock)) ?? d.privateLock
         privateHash = (try? c.decodeIfPresent(String.self, forKey: .privateHash)) ?? d.privateHash
         privateSalt = (try? c.decodeIfPresent(String.self, forKey: .privateSalt)) ?? d.privateSalt

@@ -21,15 +21,28 @@ struct RootView: View {
                             removal: .move(edge: browser.slideForward ? .leading : .trailing)))
                     // панель плавает поверх страницы; при клавиатуре сайта (поле на странице) прячется.
                     // В горизонтальной ориентации — точка у края, где физический низ телефона.
-                    Group {
-                        if browser.barSide != 0 && !browser.editing {
-                            SideBar(tab: tab, side: browser.barSide)
-                        } else {
-                            BottomBar(tab: tab)
+                    let mode = store.prefs.barPosition
+                    if mode == .top {
+                        // строка вверху: при прокрутке вниз сворачивается в полоску сверху
+                        VStack {
+                            BottomBar(tab: tab, top: true)
+                            Spacer(minLength: 0)
                         }
+                    } else {
+                        Group {
+                            if browser.barSide != 0 && !browser.editing {
+                                SideBar(tab: tab, side: browser.barSide)
+                            } else if mode == .button && !browser.barShown && !browser.editing && !tab.showsStart {
+                                CornerButton(tab: tab)
+                                    .transition(.scale(scale: 0.6, anchor: .bottomLeading).combined(with: .opacity))
+                            } else {
+                                BottomBar(tab: tab)
+                                    .transition(.scale(scale: 0.9, anchor: .bottomLeading).combined(with: .opacity))
+                            }
+                        }
+                        .opacity(keyboard.visible && !browser.editing ? 0 : 1)
+                        .allowsHitTesting(!(keyboard.visible && !browser.editing))
                     }
-                    .opacity(keyboard.visible && !browser.editing ? 0 : 1)
-                    .allowsHitTesting(!(keyboard.visible && !browser.editing))
                 }
             }
             // обзор вкладок поверх браузера (не отдельным экраном — ради анимации как в Safari)
@@ -120,7 +133,11 @@ struct TabContent: View {
     @EnvironmentObject var browser: Browser
 
     private var portrait: Bool { browser.barSide == 0 }
-    private var docked: Bool { tab.siteDock && portrait }
+    private var mode: BarPosition { browser.barMode }
+    private var docked: Bool { tab.siteDock && portrait && mode == .bottom }
+    /// отступ стартовой страницы под строку
+    private var startTop: CGFloat { mode == .top ? Chrome.barHeight : 0 }
+    private var startBottom: CGFloat { mode == .top || !portrait ? 0 : Chrome.barHeight }
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -140,10 +157,12 @@ struct TabContent: View {
             }
             if tab.showsStart {
                 StartPage(tab: tab)
-                    .safeAreaPadding(.bottom, portrait ? Chrome.barHeight : 0)
+                    .safeAreaPadding(.top, startTop)
+                    .safeAreaPadding(.bottom, startBottom)
             } else if let err = tab.errorText {
                 ErrorPage(text: err, insecure: tab.insecureURL == nil ? nil : { tab.openInsecure() }) { tab.retry() }
-                    .safeAreaPadding(.bottom, portrait ? Chrome.barHeight : 0)
+                    .safeAreaPadding(.top, startTop)
+                    .safeAreaPadding(.bottom, startBottom)
             } else if tab.pendingURL != nil {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }

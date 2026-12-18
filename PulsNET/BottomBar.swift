@@ -3,6 +3,8 @@ import SwiftUI
 /// Нижняя «стеклянная» панель: Назад · адресная капсула · вкладки · меню.
 struct BottomBar: View {
     @ObservedObject var tab: BrowserTab
+    /// строка стоит вверху экрана (настройка «Адресная строка: Вверху»)
+    var top = false
     @EnvironmentObject var browser: Browser
     @EnvironmentObject var store: Store
     @ObservedObject private var vpn = VpnManager.shared
@@ -18,17 +20,20 @@ struct BottomBar: View {
 
     /// свёрнута в капсулу: прокрутили страницу вниз, а у сайта нет своей нижней панели
     private var isCollapsed: Bool {
-        tab.collapsed && !browser.editing && !tab.showsStart && !tab.siteDock && browser.barSide == 0
+        tab.collapsed && store.prefs.collapseOnScroll && !browser.editing && !tab.showsStart
+            && !(tab.siteDock && !top) && (browser.barSide == 0 || top) && browser.barMode != .button
     }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
+        ZStack(alignment: top ? .top : .bottom) {
             if isCollapsed {
-                mini.transition(.scale(scale: 0.6, anchor: .bottom).combined(with: .opacity))
+                mini.transition(.scale(scale: 0.6, anchor: top ? .top : .bottom).combined(with: .opacity))
             } else {
-                full.transition(.scale(scale: 0.9, anchor: .bottom).combined(with: .opacity))
+                full.transition(.scale(scale: 0.9, anchor: top ? .top : .bottom).combined(with: .opacity))
             }
         }
+        // режим «кнопка»: любое касание строки — ещё 3 секунды
+        .simultaneousGesture(TapGesture().onEnded { browser.barTouched() })
         .animation(.spring(response: 0.32, dampingFraction: 0.86), value: isCollapsed)
     }
 
@@ -70,14 +75,14 @@ struct BottomBar: View {
         .buttonStyle(.plain)
         .glass(Capsule(), interactive: false)
         .frame(maxWidth: 240)
-        .padding(.bottom, 4)
+        .padding(top ? .top : .bottom, 4)
     }
 
     // MARK: развёрнутая панель
 
     private var full: some View {
         VStack(spacing: 8) {
-            if browser.editing && !suggestions.isEmpty {
+            if browser.editing && !suggestions.isEmpty && !top {
                 suggestionList
             }
             HStack(spacing: 10) {
@@ -97,6 +102,9 @@ struct BottomBar: View {
                     tabsButton
                     menu
                 }
+            }
+            if browser.editing && !suggestions.isEmpty && top {
+                suggestionList
             }
         }
         .padding(.horizontal, 12)
@@ -376,6 +384,8 @@ struct BottomBar: View {
         }
         .buttonStyle(.plain)
         .glass(Circle())
+        // открыли меню — строка-кнопка не прячется, пока не выберут пункт или не прокрутят страницу
+        .simultaneousGesture(TapGesture().onEnded { browser.barPinned = true })
     }
 }
 
@@ -447,5 +457,44 @@ struct SideBar: View {
 
     private func close() {
         if browser.sideBarOpen { browser.sideBarOpen = false }
+    }
+}
+
+/// Режим «кнопка слева внизу»: на сайте строка свёрнута в круглую кнопку; нажатие открывает её на 3 секунды.
+struct CornerButton: View {
+    @ObservedObject var tab: BrowserTab
+    @EnvironmentObject var browser: Browser
+    @ObservedObject private var vpn = VpnManager.shared
+
+    var body: some View {
+        Button {
+            browser.showBarTemporarily()
+        } label: {
+            ZStack {
+                Image(systemName: glyph)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(vpn.isOn ? Color.accentColor : .primary)
+                if tab.isLoading {
+                    Circle()
+                        .trim(from: 0, to: max(0.05, tab.progress))
+                        .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .padding(3)
+                }
+            }
+            .frame(width: 48, height: 48)
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .glass(Circle())
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, 14)
+        .padding(.bottom, 4)
+    }
+
+    private var glyph: String {
+        if vpn.isOn { return "shield.lefthalf.filled" }
+        if tab.isPrivate { return "eye.slash" }
+        return tab.url?.scheme == "https" ? "lock.fill" : "globe"
     }
 }

@@ -12,8 +12,16 @@ final class Browser: ObservableObject {
     let store: Store
 
     @Published var tabs: [BrowserTab] = []
-    @Published var currentID: UUID?
-    @Published var showTabs = false
+    @Published var currentID: UUID? {
+        // другая вкладка — строка-кнопка сворачивается
+        didSet { if oldValue != nil && oldValue != currentID { collapseBarButton(force: true) } }
+    }
+    @Published var showTabs = false { didSet { if oldValue && !showTabs { scheduleBarHide() } } }
+    /// режим «кнопка слева внизу»: строка развёрнута
+    @Published var barShown = false
+    /// открыто меню строки — не прятать, пока пользователь что-то выбирает
+    var barPinned = false
+    private var hideTask: Task<Void, Never>?
     /// обзор вкладок проявлен (во время анимации — прозрачный)
     @Published var overviewShown = false
     /// картинка вкладки, которая сжимается в карточку или разворачивается из неё (как в Safari)
@@ -33,14 +41,57 @@ final class Browser: ObservableObject {
     }
     /// горизонтальная ориентация: панель развёрнута из точки
     @Published var sideBarOpen = false
-    @Published var editing = false
-    @Published var sheet: SheetKind?
+    @Published var editing = false { didSet { if oldValue && !editing { scheduleBarHide() } } }
+    @Published var sheet: SheetKind? { didSet { if oldValue != nil && sheet == nil { scheduleBarHide() } } }
     /// частные вкладки разблокированы до ухода приложения в фон
     @Published var privateUnlocked = false
 
     /// частные вкладки закрыты паролем / Face ID
     var privateLocked: Bool {
         store.prefs.privateLock && !store.prefs.privateHash.isEmpty && !privateUnlocked
+    }
+
+    // MARK: строка-кнопка
+
+    var barMode: BarPosition { store.prefs.barPosition }
+
+    /// нажали на кнопку: строка открывается на 3 секунды
+    func showBarTemporarily() {
+        barPinned = false
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { barShown = true }
+        scheduleBarHide()
+    }
+
+    /// касание строки: отсчёт 3 секунд заново
+    func barTouched() {
+        if barMode == .button && barShown { scheduleBarHide() }
+    }
+
+    func scheduleBarHide() {
+        guard barMode == .button else { return }
+        hideTask?.cancel()
+        hideTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard let self, !Task.isCancelled else { return }
+            // что-то выбрано (ввод адреса, меню, настройки, вкладки) — ждём, пока закроют
+            if self.editing || self.sheet != nil || self.showTabs || self.barPinned { return }
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { self.barShown = false }
+        }
+    }
+
+    /// Страницу прокрутили — строка-кнопка сворачивается (если в ней ничего не открыто).
+    /// При открытии сайта (force) — сворачивается всегда.
+    func collapseBarButton(force: Bool = false) {
+        guard barMode == .button, barShown else { return }
+        if !force && (editing || sheet != nil || showTabs) { return }
+        barPinned = false
+        hideTask?.cancel()
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { barShown = false }
+    }
+
+    func applyBarMode() {
+        for t in tabs { t.applyInsets() }
+        barShown = false
     }
 
     // MARK: конфиденциальность

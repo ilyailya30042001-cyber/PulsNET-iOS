@@ -220,10 +220,25 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         guard let w = given ?? web else { return }
         // в горизонтальной ориентации панель — точка сбоку, отступ снизу не нужен
         let side = browser?.barSide ?? 0
-        let bottom: CGFloat = (siteDock || side != 0) ? 0 : (collapsed ? Chrome.collapsedHeight : Chrome.barHeight)
+        let mode = browser?.barMode ?? .bottom
+        let barH = collapsed ? Chrome.collapsedHeight : Chrome.barHeight
+        var top: CGFloat = 0
+        var bottom: CGFloat = 0
+        switch mode {
+        case .bottom: bottom = (siteDock || side != 0) ? 0 : barH
+        case .top: top = barH
+        case .button: bottom = 0
+        }
         if w.scrollView.contentInset.bottom != bottom {
             w.scrollView.contentInset.bottom = bottom
             w.scrollView.verticalScrollIndicatorInsets.bottom = bottom
+        }
+        if w.scrollView.contentInset.top != top {
+            let atTop = w.scrollView.contentOffset.y <= -w.scrollView.adjustedContentInset.top + 1
+            w.scrollView.contentInset.top = top
+            w.scrollView.verticalScrollIndicatorInsets.top = top
+            // страница в самом верху остаётся в самом верху, под строкой
+            if atTop { w.scrollView.contentOffset.y = -w.scrollView.adjustedContentInset.top }
         }
     }
 
@@ -234,7 +249,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         let prev = lastOffset
         lastOffset = y
         let sv = w.scrollView
-        guard !siteDock, !showsStart, sv.isTracking || sv.isDragging || sv.isDecelerating else {
+        guard !(siteDock && browser?.barMode == .bottom), !showsStart, sv.isTracking || sv.isDragging || sv.isDecelerating else {
             anchorOffset = y
             scrollDir = 0
             return
@@ -257,17 +272,23 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         }
         let moved = y - anchorOffset
         if moved > 30 && y > top + 40 {
-            if !collapsed { collapsed = true }
+            if !collapsed && canCollapse { collapsed = true }
+            browser?.collapseBarButton()
         } else if moved < -30 {
             if collapsed { collapsed = false }
         }
     }
 
+    /// «Сворачивать при прокрутке» включено
+    private var canCollapse: Bool { browser?.store.prefs.collapseOnScroll ?? true }
+
     /// прокрутка внутри блока страницы (сообщает скрипт)
     func innerScroll(_ kind: String) {
-        guard !siteDock, !showsStart else { return }
+        guard !(siteDock && browser?.barMode == .bottom), !showsStart else { return }
         switch kind {
-        case "down": if !collapsed { collapsed = true }
+        case "down":
+            if !collapsed && canCollapse { collapsed = true }
+            browser?.collapseBarButton()
         case "up", "top": if collapsed { collapsed = false }
         default: break
         }
@@ -348,6 +369,7 @@ extension BrowserTab: WKNavigationDelegate {
         errorText = nil
         failedURL = nil
         collapsed = false
+        if browser?.current === self { browser?.collapseBarButton(force: true) }
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
