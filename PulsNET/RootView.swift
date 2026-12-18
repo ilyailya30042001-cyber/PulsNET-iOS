@@ -19,10 +19,17 @@ struct RootView: View {
                         .transition(.asymmetric(
                             insertion: .move(edge: browser.slideForward ? .trailing : .leading),
                             removal: .move(edge: browser.slideForward ? .leading : .trailing)))
-                    // панель плавает поверх страницы; при клавиатуре сайта (поле на странице) прячется
-                    BottomBar(tab: tab)
-                        .opacity(keyboard.visible && !browser.editing ? 0 : 1)
-                        .allowsHitTesting(!(keyboard.visible && !browser.editing))
+                    // панель плавает поверх страницы; при клавиатуре сайта (поле на странице) прячется.
+                    // В горизонтальной ориентации — точка у края, где физический низ телефона.
+                    Group {
+                        if browser.barSide != 0 && !browser.editing {
+                            SideBar(tab: tab, side: browser.barSide)
+                        } else {
+                            BottomBar(tab: tab)
+                        }
+                    }
+                    .opacity(keyboard.visible && !browser.editing ? 0 : 1)
+                    .allowsHitTesting(!(keyboard.visible && !browser.editing))
                 }
             }
             // обзор вкладок поверх браузера (не отдельным экраном — ради анимации как в Safari)
@@ -35,6 +42,15 @@ struct RootView: View {
         }
         .environment(\.design, store.prefs.design)
         .tint(store.prefs.design.accent(scheme))
+        .background(GeometryReader { g in
+            Color.clear
+                .onAppear { updateSide(g.size) }
+                .onChange(of: g.size) { _, s in updateSide(s) }
+                .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
+                    // переворот 90° ↔ 270° размер не меняет — смотрим ориентацию отдельно
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { updateSide(g.size) }
+                }
+        })
         .sheet(item: $browser.sheet) { kind in
             sheetView(kind)
                 .environmentObject(store)
@@ -74,6 +90,17 @@ struct RootView: View {
         }
     }
 
+    /// где физический низ телефона: в горизонтальной ориентации — справа (1) или слева (-1)
+    private func updateSide(_ size: CGSize) {
+        guard UIDevice.current.userInterfaceIdiom == .phone, size.width > size.height else {
+            if browser.barSide != 0 { browser.barSide = 0 }
+            return
+        }
+        let o = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.effectiveGeometry.interfaceOrientation
+        let side = o == .landscapeLeft ? -1 : 1
+        if browser.barSide != side { browser.barSide = side }
+    }
+
     @ViewBuilder
     private func sheetView(_ kind: SheetKind) -> some View {
         switch kind {
@@ -90,11 +117,15 @@ struct RootView: View {
 /// Если у сайта есть док — страница кончается над нашей панелью, а полоса под ней закрашена цветом дока.
 struct TabContent: View {
     @ObservedObject var tab: BrowserTab
+    @EnvironmentObject var browser: Browser
+
+    private var portrait: Bool { browser.barSide == 0 }
+    private var docked: Bool { tab.siteDock && portrait }
 
     var body: some View {
         ZStack(alignment: .bottom) {
             Color(.systemBackground).ignoresSafeArea()
-            if tab.siteDock, !tab.showsStart {
+            if docked, !tab.showsStart {
                 // полоса под нашей панелью — цветом дока сайта, до самого низа экрана
                 Color.clear
                     .frame(maxWidth: .infinity)
@@ -109,10 +140,10 @@ struct TabContent: View {
             }
             if tab.showsStart {
                 StartPage(tab: tab)
-                    .safeAreaPadding(.bottom, Chrome.barHeight)
+                    .safeAreaPadding(.bottom, portrait ? Chrome.barHeight : 0)
             } else if let err = tab.errorText {
                 ErrorPage(text: err, insecure: tab.insecureURL == nil ? nil : { tab.openInsecure() }) { tab.retry() }
-                    .safeAreaPadding(.bottom, Chrome.barHeight)
+                    .safeAreaPadding(.bottom, portrait ? Chrome.barHeight : 0)
             } else if tab.pendingURL != nil {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -121,7 +152,7 @@ struct TabContent: View {
 
     @ViewBuilder
     private var web: some View {
-        if tab.siteDock {
+        if docked {
             WebContainer(webView: tab.webView)
                 .padding(.bottom, Chrome.barHeight)
                 .ignoresSafeArea(.keyboard)

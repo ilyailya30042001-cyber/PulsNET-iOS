@@ -22,6 +22,17 @@ final class Browser: ObservableObject {
     var cardFrames: [UUID: CGRect] = [:]
     /// направление смены вкладки свайпом по адресной строке
     @Published var slideForward = true
+    /// где физический низ телефона: 0 — внизу (вертикально), 1 — справа, -1 — слева (горизонтально)
+    @Published var barSide = 0 {
+        didSet {
+            if barSide != oldValue {
+                sideBarOpen = false
+                for t in tabs { t.applyInsets() }
+            }
+        }
+    }
+    /// горизонтальная ориентация: панель развёрнута из точки
+    @Published var sideBarOpen = false
     @Published var editing = false
     @Published var sheet: SheetKind?
     /// частные вкладки разблокированы до ухода приложения в фон

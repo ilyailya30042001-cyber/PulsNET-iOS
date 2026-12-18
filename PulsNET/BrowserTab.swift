@@ -179,6 +179,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         config.applicationNameForUserAgent = "Version/\(major).0 Mobile/15E148 Safari/604.1"
         AdBlock.shared.attach(config.userContentController)
         WebRTCShield.attach(config.userContentController)
+        config.userContentController.add(WeakScriptHandler(self), name: "pulsScroll")
 
         let w = WKWebView(frame: .zero, configuration: config)
         w.allowsBackForwardNavigationGestures = true
@@ -215,9 +216,11 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     // MARK: нижняя панель: отступ страницы, док сайта, сворачивание
 
     /// Отступ снизу, чтобы конец страницы не прятался под нашей панелью.
-    private func applyInsets(_ given: WKWebView? = nil) {
+    func applyInsets(_ given: WKWebView? = nil) {
         guard let w = given ?? web else { return }
-        let bottom: CGFloat = siteDock ? 0 : (collapsed ? Chrome.collapsedHeight : Chrome.barHeight)
+        // в горизонтальной ориентации панель — точка сбоку, отступ снизу не нужен
+        let side = browser?.barSide ?? 0
+        let bottom: CGFloat = (siteDock || side != 0) ? 0 : (collapsed ? Chrome.collapsedHeight : Chrome.barHeight)
         if w.scrollView.contentInset.bottom != bottom {
             w.scrollView.contentInset.bottom = bottom
             w.scrollView.verticalScrollIndicatorInsets.bottom = bottom
@@ -257,6 +260,16 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
             if !collapsed { collapsed = true }
         } else if moved < -30 {
             if collapsed { collapsed = false }
+        }
+    }
+
+    /// прокрутка внутри блока страницы (сообщает скрипт)
+    func innerScroll(_ kind: String) {
+        guard !siteDock, !showsStart else { return }
+        switch kind {
+        case "down": if !collapsed { collapsed = true }
+        case "up", "top": if collapsed { collapsed = false }
+        default: break
         }
     }
 
@@ -398,5 +411,19 @@ extension BrowserTab: WKUIDelegate {
 
     func webViewDidClose(_ webView: WKWebView) {
         browser?.close(self)
+    }
+}
+
+/// Сообщения со страницы без цикла ссылок (WKUserContentController держит обработчик сильно).
+final class WeakScriptHandler: NSObject, WKScriptMessageHandler {
+    weak var tab: BrowserTab?
+
+    init(_ tab: BrowserTab) {
+        self.tab = tab
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let s = message.body as? String else { return }
+        MainActor.assumeIsolated { tab?.innerScroll(s) }
     }
 }

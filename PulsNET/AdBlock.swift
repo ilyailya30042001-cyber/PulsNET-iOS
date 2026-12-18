@@ -118,17 +118,42 @@ enum WebRTCShield {
         })();
         """, injectionTime: .atDocumentStart, forMainFrameOnly: false)
 
+    /// Прокрутка внутри блоков страницы (чаты Telegram, таблицы CRM): сама страница при этом стоит,
+    /// и браузер её не видит. Скрипт ловит прокрутку любого блока и сообщает направление.
+    private static let scrollScript = WKUserScript(source: """
+        (function(){
+          var acc=0,dir=0,last=new WeakMap();
+          document.addEventListener('scroll',function(e){
+            var t=e.target;
+            if(!t||t===document||t===document.documentElement||t===document.body||!t.scrollHeight)return;
+            if(t.scrollHeight-t.clientHeight<120)return;
+            var y=t.scrollTop,p=last.has(t)?last.get(t):y;last.set(t,y);
+            var dy=y-p;if(!dy)return;
+            var d=dy>0?1:-1;if(d!==dir){dir=d;acc=0;}
+            acc+=dy;
+            try{
+              if(y<=0){window.webkit.messageHandlers.pulsScroll.postMessage('top');acc=0;}
+              else if(acc>30){window.webkit.messageHandlers.pulsScroll.postMessage('down');acc=0;}
+              else if(acc<-30){window.webkit.messageHandlers.pulsScroll.postMessage('up');acc=0;}
+            }catch(_){}
+          },true);
+        })();
+        """, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+
     static func attach(_ c: WKUserContentController) {
         controllers.add(c)
-        if enabled { c.addUserScript(script) }
+        install(c)
     }
 
     static func setEnabled(_ on: Bool) {
         guard on != enabled else { return }
         enabled = on
-        for c in controllers.allObjects {
-            c.removeAllUserScripts()
-            if on { c.addUserScript(script) }
-        }
+        for c in controllers.allObjects { install(c) }
+    }
+
+    private static func install(_ c: WKUserContentController) {
+        c.removeAllUserScripts()
+        c.addUserScript(scrollScript)
+        if enabled { c.addUserScript(script) }
     }
 }

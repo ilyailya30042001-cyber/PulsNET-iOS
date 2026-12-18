@@ -7,6 +7,8 @@ struct BottomBar: View {
     @EnvironmentObject var store: Store
     @ObservedObject private var vpn = VpnManager.shared
     @Environment(\.design) private var design
+    /// панель стоит боком (горизонтальная ориентация) — значки поворачиваем обратно, чтобы смотрели прямо
+    @Environment(\.iconTurn) private var iconTurn
     @FocusState private var focused: Bool
     @State private var text = ""
     /// сдвиг адресной строки во время свайпа
@@ -16,7 +18,7 @@ struct BottomBar: View {
 
     /// свёрнута в капсулу: прокрутили страницу вниз, а у сайта нет своей нижней панели
     private var isCollapsed: Bool {
-        tab.collapsed && !browser.editing && !tab.showsStart && !tab.siteDock
+        tab.collapsed && !browser.editing && !tab.showsStart && !tab.siteDock && browser.barSide == 0
     }
 
     var body: some View {
@@ -120,7 +122,11 @@ struct BottomBar: View {
                     .autocorrectionDisabled()
                     .submitLabel(.go)
                     .onSubmit { browser.go(text) }
-                    .onAppear { focused = true }
+                    .onAppear {
+                        // в горизонтальной ориентации ввод открывается в новой (обычной) панели
+                        if text.isEmpty && !tab.showsStart { text = tab.url?.absoluteString ?? "" }
+                        focused = true
+                    }
                 if !text.isEmpty {
                     Button {
                         text = ""
@@ -155,6 +161,7 @@ struct BottomBar: View {
                         if tab.isLoading { tab.stop() } else { tab.reload() }
                     } label: {
                         Image(systemName: tab.isLoading ? "xmark" : "arrow.clockwise")
+                            .rotationEffect(.degrees(iconTurn))
                             .font(.system(size: 15, weight: .semibold))
                             .frame(width: 28, height: side)
                     }
@@ -265,6 +272,7 @@ struct BottomBar: View {
     private func roundButton(_ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
+                .rotationEffect(.degrees(iconTurn))
                 .font(.system(size: 18, weight: .semibold))
                 .frame(width: side, height: side)
                 .contentShape(Circle())
@@ -278,6 +286,7 @@ struct BottomBar: View {
             browser.openTabsOverview()
         } label: {
             Text("\(browser.tabList(isPrivate: tab.isPrivate).count)")
+                .rotationEffect(.degrees(iconTurn))
                 .font(.system(size: 13, weight: .bold))
                 .frame(width: 22, height: 22)
                 .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(lineWidth: 2))
@@ -360,11 +369,83 @@ struct BottomBar: View {
             }
         } label: {
             Image(systemName: "ellipsis")
+                .rotationEffect(.degrees(iconTurn))
                 .font(.system(size: 18, weight: .semibold))
                 .frame(width: side, height: side)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .glass(Circle())
+    }
+}
+
+private struct IconTurnKey: EnvironmentKey {
+    static let defaultValue: Double = 0
+}
+
+extension EnvironmentValues {
+    var iconTurn: Double {
+        get { self[IconTurnKey.self] }
+        set { self[IconTurnKey.self] = newValue }
+    }
+}
+
+/// Горизонтальная ориентация (как в Android-версии): у края, где физический низ телефона, — круглая кнопка-точка.
+/// Нажатие разворачивает панель вдоль этого края; прокрутка, касание страницы или переход сворачивают её.
+struct SideBar: View {
+    @ObservedObject var tab: BrowserTab
+    @EnvironmentObject var browser: Browser
+    @ObservedObject private var vpn = VpnManager.shared
+    let side: Int
+
+    private var edge: Alignment { side > 0 ? .trailing : .leading }
+
+    var body: some View {
+        GeometryReader { g in
+            ZStack(alignment: edge) {
+                if browser.sideBarOpen {
+                    // касание страницы мимо панели сворачивает её
+                    Color.black.opacity(0.001)
+                        .contentShape(Rectangle())
+                        .onTapGesture { close() }
+                    let length = min(g.size.height - 12, 560)
+                    BottomBar(tab: tab)
+                        .environment(\.iconTurn, 90 * Double(side))
+                        .frame(width: length, height: Chrome.barHeight)
+                        .rotationEffect(.degrees(-90 * Double(side)))
+                        .frame(width: Chrome.barHeight, height: length)
+                        .transition(.scale(scale: 0.85).combined(with: .opacity))
+                } else {
+                    Button {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { browser.sideBarOpen = true }
+                    } label: {
+                        Image(systemName: glyph)
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(vpn.isOn ? Color.accentColor : .primary)
+                            .frame(width: 48, height: 48)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .glass(Circle())
+                    .padding(.horizontal, 6)
+                    .transition(.scale(scale: 0.7).combined(with: .opacity))
+                }
+            }
+            .frame(width: g.size.width, height: g.size.height, alignment: edge)
+        }
+        .animation(.spring(response: 0.32, dampingFraction: 0.86), value: browser.sideBarOpen)
+        .onChange(of: tab.collapsed) { _, c in if c { close() } }
+        .onChange(of: tab.url) { _, _ in close() }
+    }
+
+    private var glyph: String {
+        if vpn.isOn { return "shield.lefthalf.filled" }
+        if tab.isPrivate && tab.showsStart { return "eye.slash" }
+        if tab.showsStart { return "magnifyingglass" }
+        return tab.url?.scheme == "https" ? "lock.fill" : "exclamationmark.triangle"
+    }
+
+    private func close() {
+        if browser.sideBarOpen { browser.sideBarOpen = false }
     }
 }
