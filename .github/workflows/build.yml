@@ -14,15 +14,59 @@ on:
 permissions:
   contents: write
 
+env:
+  # версия XTLS/libXray (ядро Xray v26.11.9)
+  LIBXRAY_REV: 69def19be2028c4f7f2b638dc46c359808bae525
+
 jobs:
   build:
     runs-on: macos-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
       - name: Версия Xcode
         run: xcodebuild -version
+
+      # Ядро VPN: Xray (XTLS/libXray), собирается gomobile в LibXray.xcframework.
+      # Сборка долгая, поэтому результат кешируется по версии libXray.
+      - name: Кеш LibXray
+        id: xray
+        uses: actions/cache@v4
+        with:
+          path: Frameworks/LibXray.xcframework
+          key: libxray-${{ env.LIBXRAY_REV }}-ios-v1
+
+      - name: Исходники libXray
+        if: steps.xray.outputs.cache-hit != 'true'
+        run: |
+          mkdir libxray-src && cd libxray-src
+          git init -q
+          git fetch -q --depth 1 https://github.com/XTLS/libXray.git "$LIBXRAY_REV"
+          git checkout -q FETCH_HEAD
+          # только iPhone и симулятор: macOS и Mac Catalyst не нужны, а сборка вдвое быстрее
+          sed -i '' 's/ios,iossimulator,macos,maccatalyst/ios,iossimulator/' build/app/apple_gomobile.py
+
+      - uses: actions/setup-go@v5
+        if: steps.xray.outputs.cache-hit != 'true'
+        with:
+          go-version: stable
+          check-latest: true
+          cache: false
+
+      - name: Сборка LibXray.xcframework
+        if: steps.xray.outputs.cache-hit != 'true'
+        run: |
+          cd libxray-src
+          python3 build/main.py apple gomobile
+          mkdir -p ../Frameworks
+          cp -R LibXray.xcframework ../Frameworks/
+
+      - name: LibXray — состав
+        run: |
+          ls Frameworks/LibXray.xcframework
+          find Frameworks/LibXray.xcframework -name "*.h" | head -5
+          cat "$(find Frameworks/LibXray.xcframework -name 'Libxray.objc.h' -o -name 'LibXray.objc.h' | head -1)" | head -60 || true
 
       - name: XcodeGen
         run: |
@@ -46,7 +90,7 @@ jobs:
           mkdir -p out/Payload
           cp -R build/Release-iphoneos/PulsNET.app out/Payload/
           (cd out && zip -qry PulsNET-unsigned.ipa Payload)
-          zip -qry out/PulsNET-xcode-project.zip PulsNET PulsNET.xcodeproj project.yml README.md
+          zip -qry out/PulsNET-xcode-project.zip PulsNET PulsNET.xcodeproj Frameworks project.yml README.md
 
       - uses: actions/upload-artifact@v4
         with:
