@@ -197,14 +197,16 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         refresh.addTarget(self, action: #selector(pullToRefresh(_:)), for: .valueChanged)
         w.scrollView.refreshControl = refresh
 
-        w.publisher(for: \.title).receive(on: RunLoop.main).map { $0 ?? "" }.assign(to: &$title)
-        w.publisher(for: \.url).receive(on: RunLoop.main).assign(to: &$url)
-        w.publisher(for: \.estimatedProgress).receive(on: RunLoop.main).assign(to: &$progress)
-        w.publisher(for: \.isLoading).receive(on: RunLoop.main).assign(to: &$isLoading)
-        w.publisher(for: \.canGoBack).receive(on: RunLoop.main).assign(to: &$canGoBack)
-        w.publisher(for: \.canGoForward).receive(on: RunLoop.main).assign(to: &$canGoForward)
-        w.scrollView.publisher(for: \.contentOffset).receive(on: RunLoop.main)
-            .sink { [weak self] in self?.scrolled($0.y) }
+        w.publisher(for: \.title).receive(on: DispatchQueue.main).map { $0 ?? "" }.assign(to: &$title)
+        w.publisher(for: \.url).receive(on: DispatchQueue.main).assign(to: &$url)
+        w.publisher(for: \.estimatedProgress).receive(on: DispatchQueue.main).assign(to: &$progress)
+        w.publisher(for: \.isLoading).receive(on: DispatchQueue.main).assign(to: &$isLoading)
+        w.publisher(for: \.canGoBack).receive(on: DispatchQueue.main).assign(to: &$canGoBack)
+        w.publisher(for: \.canGoForward).receive(on: DispatchQueue.main).assign(to: &$canGoForward)
+        // без receive(on:): RunLoop.main во время прокрутки молчит (режим отслеживания касания),
+        // и события доходили только после того, как палец отпущен
+        w.scrollView.publisher(for: \.contentOffset)
+            .sink { [weak self] p in MainActor.assumeIsolated { self?.scrolled(p.y) } }
             .store(in: &bag)
         applyInsets(w)
         return w

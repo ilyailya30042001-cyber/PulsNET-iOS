@@ -256,6 +256,11 @@ final class VpnManager: ObservableObject {
         guard !servers.isEmpty, !pinging else { return }
         pinging = true
         defer { pinging = false }
+        // Пока VPN включён, ядро не даёт мерить задержку через Xray: меряем время соединения с сервером напрямую.
+        if isOn || state == .connecting {
+            await tcpPingAll()
+            return
+        }
         let list = servers
         var configs: [[String: Any]] = []
         var ids: [UUID] = []
@@ -266,11 +271,79 @@ final class VpnManager: ObservableObject {
             }
         }
         let r = await Self.call("pingBatch", ["configs": configs, "timeout": 6, "url": "https://www.gstatic.com/generate_204"])
+        guard r.success else {
+            await tcpPingAll()
+            return
+        }
         let results = (r.data as? [String: Any])?["results"] as? [[String: Any]] ?? []
         for (i, id) in ids.enumerated() {
             let item = i < results.count ? results[i] : [:]
             let ok = item["success"] as? Bool ?? false
             pings[id] = ok ? (item["delay"] as? Int ?? -1) : -1
+        }
+    }
+
+    private func tcpPingAll() async {
+        let targets: [(UUID, String, Int)] = servers.compactMap { s in
+            guard let (h, p) = Self.endpoint(s) else { return nil }
+            return (s.id, h, p)
+        }
+        await withTaskGroup(of: (UUID, Int).self) { group in
+            for (id, host, port) in targets {
+                group.addTask { (id, await Self.tcpPing(host: host, port: port)) }
+            }
+            for await (id, ms) in group { pings[id] = ms }
+        }
+        for s in servers where pings[s.id] == nil { pings[s.id] = -1 }
+    }
+
+    /// адрес и порт сервера из outbound (vnext / servers / плоский формат / WireGuard peers)
+    nonisolated static func endpoint(_ s: VpnServer) -> (String, Int)? {
+        guard let out = (try? JSONSerialization.jsonObject(with: Data(s.outbound.utf8))) as? [String: Any],
+              let st = out["settings"] as? [String: Any] else { return nil }
+        let candidates: [[String: Any]] = [
+            (st["vnext"] as? [[String: Any]])?.first,
+            (st["servers"] as? [[String: Any]])?.first,
+            st,
+        ].compactMap { $0 }
+        for c in candidates {
+            if let a = c["address"] as? String, !a.isEmpty {
+                let p = (c["port"] as? Int) ?? Int(c["port"] as? String ?? "") ?? 443
+                return (a, p)
+            }
+        }
+        if let peer = (st["peers"] as? [[String: Any]])?.first, let ep = peer["endpoint"] as? String,
+           let i = ep.lastIndex(of: ":"), let p = Int(ep[ep.index(after: i)...]) {
+            return (String(ep[..<i]).trimmingCharacters(in: CharacterSet(charactersIn: "[]")), p)
+        }
+        return nil
+    }
+
+    /// время установки TCP-соединения, мс; -1 — не ответил за 5 секунд
+    nonisolated static func tcpPing(host: String, port: Int) async -> Int {
+        guard let p = NWEndpoint.Port(rawValue: UInt16(clamping: port)) else { return -1 }
+        let conn = NWConnection(host: NWEndpoint.Host(host), port: p, using: .tcp)
+        let start = Date()
+        let queue = DispatchQueue(label: "pulsnet.ping")
+        return await withCheckedContinuation { (cont: CheckedContinuation<Int, Never>) in
+            let done = OnceFlag()
+            conn.stateUpdateHandler = { st in
+                switch st {
+                case .ready:
+                    if done.take() { cont.resume(returning: max(1, Int(Date().timeIntervalSince(start) * 1000))) }
+                    conn.cancel()
+                case .failed, .waiting:
+                    if done.take() { cont.resume(returning: -1) }
+                    conn.cancel()
+                default:
+                    break
+                }
+            }
+            conn.start(queue: queue)
+            queue.asyncAfter(deadline: .now() + 5) {
+                if done.take() { cont.resume(returning: -1) }
+                conn.cancel()
+            }
         }
     }
 
@@ -447,4 +520,16 @@ extension VpnManager.State {
 
 extension Notification.Name {
     static let vpnChanged = Notification.Name("pulsnet.vpnChanged")
+}
+
+/// Однократный флаг: продолжение resume вызывается ровно один раз.
+final class OnceFlag: @unchecked Sendable {
+    private var used = false
+    private let lock = NSLock()
+    func take() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if used { return false }
+        used = true
+        return true
+    }
 }
