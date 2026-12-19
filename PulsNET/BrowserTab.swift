@@ -434,6 +434,56 @@ extension BrowserTab: WKUIDelegate {
     func webViewDidClose(_ webView: WKWebView) {
         browser?.close(self)
     }
+
+    // MARK: нажатие и удержание ссылки
+
+    func webView(_ webView: WKWebView, contextMenuConfigurationForElement elementInfo: WKContextMenuElementInfo,
+                 completionHandler: @escaping (UIContextMenuConfiguration?) -> Void) {
+        guard let url = elementInfo.linkURL else { completionHandler(nil); return }
+        let priv = isPrivate
+        let config = UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+            var items: [UIMenuElement] = [
+                UIAction(title: "Открыть в новой вкладке", image: UIImage(systemName: "plus.square.on.square")) { _ in
+                    self?.browser?.newTab(isPrivate: priv, url: url, select: true)
+                },
+                UIAction(title: "Открыть в фоновой вкладке", image: UIImage(systemName: "square.on.square.dashed")) { _ in
+                    self?.browser?.newTab(isPrivate: priv, url: url, select: false)
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                },
+            ]
+            if !priv {
+                items.append(UIAction(title: "Открыть в частной вкладке", image: UIImage(systemName: "eye.slash")) { _ in
+                    self?.browser?.newTab(isPrivate: true, url: url, select: true)
+                })
+            }
+            let copy = UIAction(title: "Скопировать ссылку", image: UIImage(systemName: "doc.on.doc")) { _ in
+                UIPasteboard.general.url = url
+            }
+            let share = UIAction(title: "Поделиться…", image: UIImage(systemName: "square.and.arrow.up")) { _ in
+                Self.share(url)
+            }
+            return UIMenu(children: [UIMenu(options: .displayInline, children: items),
+                                     UIMenu(options: .displayInline, children: [copy, share])])
+        }
+        completionHandler(config)
+    }
+
+    /// Нажатие на превью ссылки — открыть её в этой же вкладке.
+    func webView(_ webView: WKWebView, contextMenuForElement elementInfo: WKContextMenuElementInfo,
+                 willCommitWithAnimator animator: UIContextMenuInteractionCommitAnimating) {
+        guard let url = elementInfo.linkURL else { return }
+        animator.addCompletion { [weak self] in self?.load(url) }
+    }
+
+    private static func share(_ url: URL) {
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
+              var top = scene.keyWindow?.rootViewController else { return }
+        while let p = top.presentedViewController { top = p }
+        let vc = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        vc.popoverPresentationController?.sourceView = top.view
+        vc.popoverPresentationController?.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 1, height: 1)
+        top.present(vc, animated: true)
+    }
 }
 
 /// Сообщения со страницы без цикла ссылок (WKUserContentController держит обработчик сильно).
