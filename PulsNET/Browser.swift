@@ -146,7 +146,25 @@ final class Browser: ObservableObject {
             tabs.append(BrowserTab(isPrivate: false, browser: self))
         }
         currentID = tabs.last?.id
-        current?.loadPendingIfNeeded()
+        // сайт восстановленной вкладки не грузим здесь: окна ещё нет, вход и VPN не готовы —
+        // WKWebView, созданный так рано, падал при первом касании. Загрузку делает TabContent (loadRestored).
+    }
+
+    /// Загрузить сайт восстановленной вкладки, когда приложение готово: окно на экране, вход пройден,
+    /// VPN (если включается сам) успел подключиться — но не дольше 8 секунд ожидания.
+    func loadRestored(_ tab: BrowserTab, lock: AppLock) async {
+        guard tab.pendingURL != nil else { return }
+        let vpn = VpnManager.shared
+        let started = Date()
+        while Date().timeIntervalSince(started) < 8 {
+            let waitingVPN = vpn.state == .connecting || (vpn.autoConnect && vpn.selected != nil && vpn.state == .off && Date().timeIntervalSince(started) < 2)
+            if !lock.locked && !waitingVPN && UIApplication.shared.applicationState == .active { break }
+            try? await Task.sleep(for: .milliseconds(150))
+            if Task.isCancelled { return }
+        }
+        try? await Task.sleep(for: .milliseconds(100))
+        guard !Task.isCancelled, tab.id == currentID else { return }
+        tab.loadPendingIfNeeded()
     }
 
     var current: BrowserTab? {

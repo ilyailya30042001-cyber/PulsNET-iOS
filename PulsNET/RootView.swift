@@ -131,6 +131,7 @@ struct RootView: View {
 struct TabContent: View {
     @ObservedObject var tab: BrowserTab
     @EnvironmentObject var browser: Browser
+    @EnvironmentObject var lock: AppLock
 
     private var portrait: Bool { browser.barSide == 0 }
     private var mode: BarPosition { browser.barMode }
@@ -167,6 +168,7 @@ struct TabContent: View {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .task(id: tab.id) { await browser.loadRestored(tab, lock: lock) }
     }
 
     @ViewBuilder
