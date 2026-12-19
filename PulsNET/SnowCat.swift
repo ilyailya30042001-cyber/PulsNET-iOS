@@ -209,75 +209,87 @@ final class SnowGame {
 
 private let flakeDots: [(CGFloat, CGFloat)] = [(0, -2), (0, -1), (0, 0), (0, 1), (0, 2), (-2, 0), (-1, 0), (1, 0), (2, 0), (-1, -1), (1, 1), (-1, 1), (1, -1)]
 
-/// Слой со снегом и котиком плюс кнопка в правом нижнем углу.
-struct SnowCat: View {
+/// Общее состояние: кнопка — вверху стартовой страницы, снег и котик — поверх неё.
+final class SnowCatState: ObservableObject {
+    static let shared = SnowCatState()
+    @Published var on = false
+    @Published var running = false
+    let game = SnowGame()
+}
+
+/// Кнопка-снежинка (с декабря по февраль). Нажатие — снегопад, долгое — другой окрас котика.
+struct SnowCatButton: View {
     var dark: Bool
+    @ObservedObject private var st = SnowCatState.shared
     @AppStorage("pulsnet.catCoat") private var coat = 0
-    @State private var game = SnowGame()
-    @State private var frames: [CGImage] = []
-    @State private var on = false
-    @State private var running = false
 
     var body: some View {
         if CatSheet.isWinter {
-            ZStack(alignment: .bottomTrailing) {
-                if running {
-                    TimelineView(.animation) { tl in
-                        Canvas { ctx, size in
-                            draw(&ctx, size: size, date: tl.date)
-                        }
+            HStack(spacing: 8) {
+                Image(systemName: "snowflake")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(st.on || dark ? Color(red: 0.75, green: 0.89, blue: 1) : Color(red: 0.36, green: 0.61, blue: 0.84))
+                    .frame(width: 34, height: 34)
+                    .background(Circle().fill(st.on ? Color(red: 0.17, green: 0.42, blue: 0.69).opacity(0.85)
+                                              : dark ? Color.black.opacity(0.3) : Color.primary.opacity(0.08)))
+                    .contentShape(Circle())
+                    .onTapGesture {
+                        st.on.toggle()
+                        if st.on { st.game.enter(); st.running = true } else { st.game.leaving = true }
                     }
-                    .allowsHitTesting(false)
-                    .ignoresSafeArea(.container, edges: .horizontal)
+                    .onLongPressGesture(minimumDuration: 0.5) {
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        coat = (coat + 1) % CatSheet.coats.count
+                    }
+                    .accessibilityLabel("Снегопад")
+                if st.on {
+                    // счётчик обновляется вместе с анимацией
+                    TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                        Text("❄ \(st.game.caught)")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(dark ? .white : .secondary)
+                    }
                 }
-                button
             }
+        }
+    }
+}
+
+/// Снег и котик. «Земля» — над нижней панелью (низ безопасной области).
+struct SnowCatLayer: View {
+    @ObservedObject private var st = SnowCatState.shared
+    @AppStorage("pulsnet.catCoat") private var coat = 0
+    @State private var frames: [CGImage] = []
+
+    var body: some View {
+        if st.running {
+            GeometryReader { geo in
+                let bottom = geo.safeAreaInsets.bottom
+                TimelineView(.animation) { tl in
+                    Canvas { ctx, size in
+                        draw(&ctx, size: size, bottom: bottom, date: tl.date)
+                    }
+                }
+                .ignoresSafeArea()
+            }
+            .allowsHitTesting(false)
             .onAppear { if frames.isEmpty { frames = CatSheet.frames(coat: coat) } }
             .onChange(of: coat) { _, c in frames = CatSheet.frames(coat: c) }
+            .onDisappear { st.game.last = nil }
         }
     }
 
-    private var button: some View {
-        HStack(spacing: 8) {
-            if on {
-                // счётчик обновляется вместе с анимацией
-                TimelineView(.periodic(from: .now, by: 0.25)) { _ in
-                    Text("❄ \(game.caught)")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(dark ? .white : .secondary)
-                }
-            }
-            Image(systemName: "snowflake")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(Color(red: 0.75, green: 0.89, blue: 1))
-                .frame(width: 36, height: 36)
-                .background(Circle().fill(on ? Color(red: 0.17, green: 0.42, blue: 0.69).opacity(0.85) : Color.black.opacity(0.35)))
-                .contentShape(Circle())
-                .onTapGesture {
-                    on.toggle()
-                    if on { game.enter(); running = true } else { game.leaving = true }
-                }
-                .onLongPressGesture(minimumDuration: 0.5) {
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                    coat = (coat + 1) % CatSheet.coats.count
-                }
-                .accessibilityLabel("Снегопад")
-        }
-        .padding(.trailing, 12)
-        .padding(.bottom, 10)
-    }
-
-    private func draw(_ ctx: inout GraphicsContext, size: CGSize, date: Date) {
-        let g = game
+    private func draw(_ ctx: inout GraphicsContext, size: CGSize, bottom: CGFloat, date: Date) {
+        let g = st.game
         let first = g.w == 0
-        g.w = size.width; g.h = size.height - 8
+        g.w = size.width; g.h = size.height - bottom - 8
         g.dw = 78; g.dh = g.dw * CGFloat(CatSheet.ch) / CGFloat(CatSheet.cw)
         if first { g.enter() }
         let dt = g.last.map { min(0.05, max(0, CGFloat(date.timeIntervalSince($0)))) } ?? 0.016
         g.last = date
         g.step(dt, CGFloat(date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 10000)))
         if g.gone {
-            DispatchQueue.main.async { running = false; game.last = nil }
+            DispatchQueue.main.async { st.running = false; st.game.last = nil }
         }
 
         for f in g.flakes {

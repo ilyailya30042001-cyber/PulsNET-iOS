@@ -28,13 +28,19 @@ struct StartPage: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, 36)
+            // снежинка вверху слева, с декабря по февраль
+            .overlay(alignment: .topLeading) {
+                SnowCatButton(dark: dark || wall != nil)
+                    .padding(.leading, 16)
+                    .padding(.top, 2)
+            }
             .padding(.bottom, 24)
             .frame(maxWidth: 640)
             .frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.immediately)
-        // зимняя пасхалка: снежинка в углу с декабря по февраль
-        .overlay { SnowCat(dark: dark || wall != nil) }
+        // зимняя пасхалка: снег и котик поверх страницы
+        .overlay { SnowCatLayer() }
         .background { background }
         .environment(\.colorScheme, dark ? .dark : systemScheme)
         .task(id: "\(store.prefs.weatherLat),\(store.prefs.weatherLon)") {
