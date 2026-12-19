@@ -22,7 +22,7 @@ struct StartPage: View {
         ScrollView {
             VStack(spacing: 14) {
                 header
-                crmCard
+                if store.prefs.showCRM { crmCard }
                 widgets
                 favorites
             }

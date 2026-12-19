@@ -359,10 +359,12 @@ struct BottomBar: View {
             } label: {
                 Label("История", systemImage: "clock")
             }
-            Button {
-                browser.openCRM()
-            } label: {
-                Label("CRM", systemImage: "wrench.and.screwdriver")
+            if store.prefs.showCRM {
+                Button {
+                    browser.openCRM()
+                } label: {
+                    Label("CRM", systemImage: "wrench.and.screwdriver")
+                }
             }
             Button {
                 browser.sheet = .vpn

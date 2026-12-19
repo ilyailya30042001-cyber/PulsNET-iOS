@@ -104,6 +104,7 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Toggle("Кнопка CRM", isOn: $store.prefs.showCRM)
                     TextField("адрес админки, например crm.example.ru", text: $store.prefs.crmURL)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
@@ -111,7 +112,9 @@ struct SettingsView: View {
                 } header: {
                     Text("CRM")
                 } footer: {
-                    Text("Открывается карточкой на стартовой странице, пунктом меню и командами crm, срм или админка в адресной строке.")
+                    Text(store.prefs.showCRM
+                         ? "Открывается карточкой на стартовой странице, пунктом меню и командами crm, срм или админка в адресной строке."
+                         : "Кнопка скрыта: админка открывается командами crm, срм или админка в адресной строке.")
                 }
 
                 Section {

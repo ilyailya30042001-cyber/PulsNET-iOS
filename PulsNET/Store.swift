@@ -72,6 +72,8 @@ struct Prefs: Codable, Equatable {
     var searchEngine: SearchEngine = .google
     var theme: ThemeMode = .system
     var crmURL: String = ""
+    /// показывать кнопку CRM на стартовой и в меню
+    var showCRM: Bool = true
     var wallpaperOn: Bool = false
     var wallpaperDim: Bool = true
     /// стандартный фон стартовой страницы — точки (светлые / тёмные по теме)
@@ -134,6 +136,7 @@ struct Prefs: Codable, Equatable {
         searchEngine = (try? c.decodeIfPresent(SearchEngine.self, forKey: .searchEngine)) ?? d.searchEngine
         theme = (try? c.decodeIfPresent(ThemeMode.self, forKey: .theme)) ?? d.theme
         crmURL = (try? c.decodeIfPresent(String.self, forKey: .crmURL)) ?? d.crmURL
+        showCRM = (try? c.decodeIfPresent(Bool.self, forKey: .showCRM)) ?? d.showCRM
         wallpaperOn = (try? c.decodeIfPresent(Bool.self, forKey: .wallpaperOn)) ?? d.wallpaperOn
         wallpaperDim = (try? c.decodeIfPresent(Bool.self, forKey: .wallpaperDim)) ?? d.wallpaperDim
         stockWallpaper = (try? c.decodeIfPresent(Bool.self, forKey: .stockWallpaper)) ?? d.stockWallpaper
