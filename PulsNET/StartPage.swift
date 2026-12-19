@@ -33,6 +33,8 @@ struct StartPage: View {
             .frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.immediately)
+        // зимняя пасхалка: снежинка в углу с декабря по февраль
+        .overlay { SnowCat(dark: dark || wall != nil) }
         .background { background }
         .environment(\.colorScheme, dark ? .dark : systemScheme)
         .task(id: "\(store.prefs.weatherLat),\(store.prefs.weatherLon)") {
