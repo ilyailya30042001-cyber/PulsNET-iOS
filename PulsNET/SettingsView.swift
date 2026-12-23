@@ -11,6 +11,8 @@ struct SettingsView: View {
     @State private var cityInput = ""
     @State private var cityStatus = ""
     @State private var confirmClear = false
+    @State private var checkingUpdate = false
+    @State private var updateStatus = ""
     @State private var passwordSheet: PasswordSheet.Mode?
     @ObservedObject private var vpn = VpnManager.shared
 
@@ -201,8 +203,22 @@ struct SettingsView: View {
                     Text("Частные вкладки закрываются при каждом сворачивании PulsNET. Открыть их можно по паролю\(Biometry.available ? " или \(AppLock.biometryName)" : "").")
                 }
 
-                Section("О программе") {
+                Section {
                     LabeledContent("Версия", value: version)
+                    Button {
+                        checkUpdate()
+                    } label: {
+                        HStack {
+                            Text("Проверить обновления")
+                            Spacer()
+                            if checkingUpdate { ProgressView() }
+                        }
+                    }
+                    .disabled(checkingUpdate)
+                } header: {
+                    Text("О программе")
+                } footer: {
+                    if !updateStatus.isEmpty { Text(updateStatus) }
                 }
             }
             .navigationTitle("Настройки")
@@ -255,6 +271,25 @@ struct SettingsView: View {
                     .environmentObject(store)
                     .environmentObject(browser)
             }
+        }
+    }
+
+    private func checkUpdate() {
+        checkingUpdate = true
+        updateStatus = ""
+        Task {
+            do {
+                if let u = try await Updater.shared.check() {
+                    dismiss() // окно обновления показывается поверх браузера
+                    try? await Task.sleep(for: .milliseconds(400))
+                    Updater.shared.available = u
+                } else {
+                    updateStatus = "У вас последняя версия."
+                }
+            } catch {
+                updateStatus = "Не удалось проверить: \(error.localizedDescription)"
+            }
+            checkingUpdate = false
         }
     }
 

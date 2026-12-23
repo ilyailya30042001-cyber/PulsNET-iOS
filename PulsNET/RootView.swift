@@ -64,6 +64,7 @@ struct RootView: View {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { updateSide(g.size) }
                 }
         })
+        .modifier(UpdatePrompt(locked: lock.locked))
         .sheet(item: $browser.sheet) { kind in
             sheetView(kind)
                 .environmentObject(store)
