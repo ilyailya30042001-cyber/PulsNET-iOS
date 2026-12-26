@@ -13,7 +13,7 @@ permissions:
   contents: write
 
 env:
-  RCODESIGN_VERSION: 0.29.0
+  APPLE_CODESIGN_VER: 0.29.0
 
 jobs:
   build:
@@ -51,10 +51,11 @@ jobs:
       - name: Windows 32-бит
         run: node scripts/pack-win.js ia32
 
-      # подпись .app без сертификата Apple (ad-hoc) — rcodesign работает и на Linux
+      # подпись .app без сертификата Apple (ad-hoc) — rcodesign работает и на Linux.
+      # Переменные RCODESIGN_* rcodesign читает как свои настройки — не называйте так другие.
       - name: rcodesign
         run: |
-          v=$RCODESIGN_VERSION
+          v=$APPLE_CODESIGN_VER
           curl -sSfL "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F$v/apple-codesign-$v-x86_64-unknown-linux-musl.tar.gz" | tar -xz
           mv apple-codesign-*/rcodesign "$RUNNER_TEMP/rcodesign"
 
