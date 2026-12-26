@@ -1,0 +1,26 @@
+{
+  "name": "sail-desktop",
+  "productName": "PulsNET",
+  "version": "1.12.0",
+  "description": "PulsNET — браузер для Windows и macOS: вкладки, VPN (Xray), блокировка рекламы, терминал с SSH/SCP, кнопка CRM",
+  "main": "src/main.js",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js",
+    "fetch-xray": "node scripts/fetch-xray.js",
+    "pack-win": "node scripts/pack-win.js",
+    "pack-win32": "node scripts/fetch-xray.js win32-ia32 && node scripts/pack-win.js ia32",
+    "pack-mac": "node scripts/fetch-xray.js darwin-arm64 && node scripts/fetch-xray.js darwin-x64 && node scripts/pack-mac.js"
+  },
+  "dependencies": {
+    "ssh2": "^1.16.0"
+  },
+  "devDependencies": {
+    "@electron/packager": "^18.3.6",
+    "electron": "^45.7.0",
+    "pe-library": "^2.0.3",
+    "resedit": "^3.1.1"
+  }
+}

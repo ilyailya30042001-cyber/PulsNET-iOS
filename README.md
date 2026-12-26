@@ -1,5 +1,7 @@
 # PulsNET для iOS
 
+> В этом же репозитории — **PulsNET для Windows и macOS** (папка `desktop/`). Сборка: Actions → «Desktop build», файлы — в Releases → «desktop-latest».
+
 Браузер PulsNET для iPhone и iPad: SwiftUI + WKWebView (движок Safari), iOS 17 и новее.
 
 ## Что есть в версии 1.0

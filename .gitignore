@@ -7,3 +7,7 @@ xcuserdata/
 .DS_Store
 Frameworks/
 libxray-src/
+dist/
+desktop/node_modules/
+desktop/out/
+desktop/xray-dist/
