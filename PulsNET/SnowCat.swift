@@ -192,7 +192,9 @@ final class SnowGame {
                 flakes[i].dead = true; got += 1
                 fx.append(Fx(x: f.x, y: h2.minY - 6, vx: 0, vy: 0, spark: false))
                 for _ in 0..<6 { fx.append(Fx(x: f.x, y: f.y, vx: rnd(-90, 90), vy: rnd(-160, -40), spark: true)) }
-            } else if f.y >= h + 4 { flakes[i].melt = 0.001 }
+            } else if SnowDrift.shared.catchFlake(f.x, f.y) {
+                flakes[i].dead = true; SnowDrift.shared.land(f.x) // легла на поисковую строку
+            } else if (f.y >= h + 4 && !SnowDrift.shared.overBar(f.x)) || f.y >= h + 200 { flakes[i].melt = 0.001 }
         }
         flakes.removeAll { $0.dead || $0.melt >= 0.5 }
         for i in fx.indices {
@@ -271,6 +273,12 @@ struct SnowCatLayer: View {
                     }
                 }
                 .ignoresSafeArea()
+                .background(GeometryReader { lg in
+                    // начало слоя на экране — чтобы сравнивать снежинки с поисковой строкой
+                    Color.clear
+                        .onAppear { SnowDrift.shared.layerOrigin = lg.frame(in: .global).origin }
+                        .onChange(of: lg.frame(in: .global).origin) { _, o in SnowDrift.shared.layerOrigin = o }
+                })
             }
             .allowsHitTesting(false)
             .onAppear { if frames.isEmpty { frames = CatSheet.frames(coat: coat) } }

@@ -8,8 +8,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "2.7"
-    CURRENT_PROJECT_VERSION: "20"
+    MARKETING_VERSION: "2.8"
+    CURRENT_PROJECT_VERSION: "21"
     CODE_SIGN_STYLE: Automatic
 targets:
   PulsNET:

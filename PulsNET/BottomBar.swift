@@ -15,6 +15,8 @@ struct BottomBar: View {
     @State private var text = ""
     /// сдвиг адресной строки во время свайпа
     @State private var dragX: CGFloat = 0
+    @State private var lastDrag: CGSize = .zero
+    @State private var sweptSnow = false
 
     private let side: CGFloat = 48
 
@@ -183,6 +185,7 @@ struct BottomBar: View {
         .frame(maxWidth: .infinity)
         .overlay(alignment: .bottom) { progressLine }
         .glass(Capsule(), interactive: false)
+        .overlay { if !browser.editing { SnowDriftOverlay() } }
         .contentShape(Capsule())
         .highPriorityGesture(barSwipe, including: browser.editing ? .subviews : .all)
     }
@@ -192,12 +195,19 @@ struct BottomBar: View {
         DragGesture(minimumDistance: 14)
             .onChanged { v in
                 let t = v.translation
+                // снег на строке: палец его смахивает, а вкладки не листаются
+                let dx = t.width - lastDrag.width, dy = t.height - lastDrag.height
+                lastDrag = t
+                if SnowDrift.shared.sweep(x: v.location.x, dx: dx, dy: dy) { sweptSnow = true }
+                if sweptSnow { return }
                 if abs(t.width) > abs(t.height) { dragX = t.width }
             }
             .onEnded { v in
                 let t = v.translation
                 let p = v.predictedEndTranslation
                 withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { dragX = 0 }
+                lastDrag = .zero
+                if sweptSnow { sweptSnow = false; return }
                 if abs(t.width) > abs(t.height) {
                     if t.width < -70 || p.width < -160 {
                         browser.switchRelative(1)
