@@ -12,6 +12,12 @@ on:
   pull_request:
     paths-ignore: ['desktop/**', '.github/workflows/desktop.yml']
   workflow_dispatch:
+    inputs:
+      runner:
+        description: 'Облачный Mac (если один долго в очереди — запустите на другом)'
+        default: macos-15-intel
+        type: choice
+        options: [macos-15-intel, macos-15, macos-14, macos-latest]
 
 permissions:
   contents: write
@@ -22,7 +28,7 @@ env:
 
 jobs:
   build:
-    runs-on: macos-15-intel
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
