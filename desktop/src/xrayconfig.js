@@ -2,7 +2,6 @@
 // Конфиг Xray: локальные HTTP/SOCKS входы → выбранный профиль. Перенос XrayConfig.kt.
 
 function server(p) { return { address: p.host, port: p.port }; }
-function users(p) { return [{ user: p.username, pass: p.password }]; }
 
 function tls(p) {
   const t = { serverName: p.sni || p.hostHeader || p.host };
@@ -34,19 +33,42 @@ function stream(p) {
   return s;
 }
 
+/**
+ * Xray 26.12 убрал старый вид настроек (settings.vnext / settings.servers / users[]):
+ * адрес, порт и учётные данные пишутся прямо в settings. Новый вид понимают и прежние ядра,
+ * поэтому пишем только его, а старый (из подписок с готовым JSON) переводим.
+ */
+function flatten(o) {
+  if (!o || !o.settings) return o;
+  const st = o.settings;
+  const list = Array.isArray(st.vnext) ? st.vnext : Array.isArray(st.servers) ? st.servers : null;
+  if (!list || !list.length) return o;
+  const srv = Object.assign({}, list[0]);
+  const user = Array.isArray(srv.users) && srv.users.length ? srv.users[0] : null;
+  delete srv.users;
+  const rest = Object.assign({}, st); delete rest.vnext; delete rest.servers;
+  o.settings = Object.assign(rest, srv, user || {});
+  return o;
+}
+
 function outbound(p) {
+  return flatten(rawOutbound(p));
+}
+
+function rawOutbound(p) {
+  const auth = p.username ? { user: p.username, pass: p.password } : {};
   switch (p.type) {
     case 'XRAY': return JSON.parse(p.outboundJson);
     case 'HTTP': case 'HTTPS': {
-      const o = { protocol: 'http', settings: { servers: [Object.assign(server(p), p.username ? { users: users(p) } : {})] } };
+      const o = { protocol: 'http', settings: Object.assign(server(p), auth) };
       if (p.type === 'HTTPS') o.streamSettings = { network: 'tcp', security: 'tls', tlsSettings: tls(p) };
       return o;
     }
-    case 'SOCKS': return { protocol: 'socks', settings: { servers: [Object.assign(server(p), p.username ? { users: users(p) } : {})] } };
-    case 'VLESS': return { protocol: 'vless', settings: { vnext: [Object.assign(server(p), { users: [Object.assign({ id: p.uuid, encryption: p.method || 'none' }, p.flow ? { flow: p.flow } : {})] })] }, streamSettings: stream(p) };
-    case 'VMESS': return { protocol: 'vmess', settings: { vnext: [Object.assign(server(p), { users: [{ id: p.uuid, security: p.method || 'auto' }] })] }, streamSettings: stream(p) };
-    case 'TROJAN': return { protocol: 'trojan', settings: { servers: [Object.assign(server(p), { password: p.password })] }, streamSettings: stream(p) };
-    case 'SHADOWSOCKS': return { protocol: 'shadowsocks', settings: { servers: [Object.assign(server(p), { method: p.method, password: p.password })] } };
+    case 'SOCKS': return { protocol: 'socks', settings: Object.assign(server(p), auth) };
+    case 'VLESS': return { protocol: 'vless', settings: Object.assign(server(p), { id: p.uuid, encryption: p.method || 'none' }, p.flow ? { flow: p.flow } : {}), streamSettings: stream(p) };
+    case 'VMESS': return { protocol: 'vmess', settings: Object.assign(server(p), { id: p.uuid, security: p.method || 'auto' }), streamSettings: stream(p) };
+    case 'TROJAN': return { protocol: 'trojan', settings: Object.assign(server(p), { password: p.password }), streamSettings: stream(p) };
+    case 'SHADOWSOCKS': return { protocol: 'shadowsocks', settings: Object.assign(server(p), { method: p.method, password: p.password }) };
     case 'WIREGUARD': {
       const endpoint = p.host.includes(':') ? `[${p.host}]:${p.port}` : `${p.host}:${p.port}`;
       const st = {
@@ -76,4 +98,4 @@ function build(p, httpPort, socksPort) {
   };
 }
 
-module.exports = { build, outbound };
+module.exports = { build, outbound, flatten };

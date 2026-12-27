@@ -351,8 +351,26 @@ final class VpnManager: ObservableObject {
 
     // MARK: настройки ядра
 
+    /// Xray 26.12 убрал старый вид настроек (settings.vnext / settings.servers / users[]):
+    /// адрес, порт и учётные данные пишутся прямо в settings. Новый вид понимают и прежние ядра,
+    /// поэтому перед запуском переводим в него всё — и разобранные ключи, и JSON из подписок.
+    static func flatten(_ out: [String: Any]) -> [String: Any] {
+        guard var st = out["settings"] as? [String: Any],
+              let list = (st["vnext"] as? [[String: Any]]) ?? (st["servers"] as? [[String: Any]]),
+              var srv = list.first else { return out }
+        st.removeValue(forKey: "vnext"); st.removeValue(forKey: "servers")
+        let user = (srv["users"] as? [[String: Any]])?.first
+        srv.removeValue(forKey: "users")
+        for (k, v) in srv { st[k] = v }
+        for (k, v) in user ?? [:] { st[k] = v }
+        var o = out
+        o["settings"] = st
+        return o
+    }
+
     private static func config(for server: VpnServer, port: Int) -> String? {
-        guard var out = (try? JSONSerialization.jsonObject(with: Data(server.outbound.utf8))) as? [String: Any] else { return nil }
+        guard let raw = (try? JSONSerialization.jsonObject(with: Data(server.outbound.utf8))) as? [String: Any] else { return nil }
+        var out = flatten(raw)
         out["tag"] = "proxy"
         var cfg: [String: Any] = [
             "log": ["loglevel": "warning"],
