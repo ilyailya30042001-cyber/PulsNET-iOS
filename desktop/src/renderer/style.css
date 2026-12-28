@@ -549,3 +549,51 @@ body.app-locked #views, body.app-locked #start, body.app-locked #terminal { visi
 :root.mac:root #titlebar { padding-left: 80px; padding-right: 10px; }
 :root.mac { --sans: -apple-system, "SF Pro Text", "Helvetica Neue", "Inter", system-ui, sans-serif; }
 :root.mac:root[data-style="android"] { --sans: "Google Sans Flex", "Google Sans", "Roboto Flex", "Roboto", -apple-system, system-ui, sans-serif; }
+
+/* =====================================================================
+   Liquid Glass (стиль Safari/«Синий»): плавающие меню, подсказки, поиск, уведомления, окна.
+   Слои снизу вверх: размытое содержимое (blur 3+17·(1−glass) px, насыщенность 1.35,
+   преломление у краёв через SVG — где поддерживается), дымка 0.72−0.47·glass, кант 1.2px.
+   --glass задаёт app.js из настройки «Прозрачность стекла» (0…1).
+   ===================================================================== */
+:root { --glass: .65; }
+:root[data-style="safari"] {
+  --lg-blur: calc((3 + 17 * (1 - var(--glass))) * 1px);
+  --lg-haze: calc(.72 - .47 * var(--glass));
+  --lg-tint: 255 255 255;
+  --lg-sel: #00000012;
+  --lg-rim: linear-gradient(var(--lg-angle, 166deg), #ffffffff, #80808030, #ffffffe6);
+}
+:root[data-style="safari"][data-theme="dark"] {
+  --lg-tint: 51 51 53; /* #1C1C1E, на 10% смешанный с белым */
+  --lg-sel: #ffffff24;
+  --lg-rim: linear-gradient(var(--lg-angle, 166deg), #ffffff8c, #ffffff24, #ffffff59);
+}
+:root[data-style="safari"] :is(.menu, #suggest, #findbar, #toast, .modal-card, .cat-btn) {
+  isolation: isolate;
+  background: rgb(var(--lg-tint) / var(--lg-haze));
+  -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(1.35);
+  backdrop-filter: blur(var(--lg-blur)) saturate(1.35);
+  border: 0;
+  box-shadow: 0 10px 28px #00000059;
+}
+:root[data-style="safari"] .modal-card { position: relative; }
+/* преломление у краёв добавляет app.js (LiquidGlass): backdrop-filter: url(#lg-…) blur() saturate() */
+/* светлый кант 1.2px внутри края: градиентная рамка через маску */
+:root[data-style="safari"] :is(.menu, #suggest, #findbar, #toast, .modal-card)::after {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; padding: 1.2px; pointer-events: none;
+  background: var(--lg-rim);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor; mask-composite: exclude;
+}
+:root[data-style="safari"] .menu .mi:hover, :root[data-style="safari"] .sg.sel, :root[data-style="safari"] .sg:hover { background: var(--lg-sel); }
+:root[data-style="safari"] .menu .sep { background: color-mix(in srgb, var(--text) 12%, transparent); }
+:root[data-style="safari"] #modal { background: #0004; }
+/* читаемость над пёстрым и при прозрачном стекле: мягкий ореол цвета дымки под текстом и значками */
+:root[data-style="safari"] :is(.menu, #suggest, #findbar, #toast, .modal-card) {
+  text-shadow: 0 0 calc(var(--glass) * 8px) rgb(var(--lg-tint) / calc(.35 + .6 * var(--glass))),
+               0 0 calc(var(--glass) * 3px) rgb(var(--lg-tint) / calc(.35 + .6 * var(--glass)));
+}
+:root[data-style="safari"] :is(.menu, #suggest, #findbar, #toast, .modal-card) svg {
+  filter: drop-shadow(0 0 calc(var(--glass) * 3px) rgb(var(--lg-tint) / calc(.35 + .6 * var(--glass))));
+}

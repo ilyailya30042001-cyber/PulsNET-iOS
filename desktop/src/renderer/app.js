@@ -1202,6 +1202,8 @@ async function renderSettings(body) {
         <select id="set-style">${['nothing', 'safari', 'android'].map(k => [k, STYLE_NAMES[k]]).map(([k, v]) => `<option value="${k}"${k === (s.style || 'nothing') ? ' selected' : ''}>${v}</option>`).join('')}</select></div>
       ${(s.style === 'android') ? `<div class="row"><div class="grow"><div class="title">Цвет</div><div class="hint wrap">${info.systemAccent ? (MAC ? 'Как в macOS — акцентный цвет из «Оформления»' : 'Как в Windows — цвет акцента из «Персонализации»') : 'Основа для всей палитры'}</div>
         <div class="android-colors">${ANDROID_COLORS.map(c => `<span class="cdot${c === 'system' ? ' sys' : ''}${(s.androidColor || 'system') === c ? ' sel' : ''}" data-c="${c}" title="${c === 'system' ? 'Как в ' + OS : c}" style="${c === 'system' ? '' : 'background:' + c}"></span>`).join('')}</div></div></div>` : ''}
+      ${(s.style === 'safari') ? `<div class="row"><div class="grow"><div class="title">Прозрачность стекла</div><div class="hint wrap">Меню, подсказки и окна: 0 — матовое, 100 — прозрачное</div></div>
+        <input type="range" id="set-glass" min="0" max="100" step="1" value="${Number.isFinite(s.glass) ? s.glass : 65}" style="width:160px"><span id="set-glass-v" style="width:28px;text-align:right">${Number.isFinite(s.glass) ? s.glass : 65}</span></div>` : ''}
       <div class="row"><div class="grow"><div class="title">Тема</div><div class="hint wrap">Сайты тоже получают светлую или тёмную версию</div></div>
         <select id="set-theme">${[['dark', 'Тёмное'], ['light', 'Светлое'], ['system', 'Как в ' + OS]].map(([k, v]) => `<option value="${k}"${k === (s.theme || 'dark') ? ' selected' : ''}>${v}</option>`).join('')}</select></div>
     </div>`)}
@@ -1272,6 +1274,10 @@ async function renderSettings(body) {
   if ($('#set-back')) $('#set-back').onclick = () => { state.setSec = null; renderPanel(); };
   $('#set-search').onchange = async e => { s.searchEngine = e.target.value; await sail.set('settings', s); refreshAll(); };
   $('#set-theme').onchange = async e => { s.theme = e.target.value; await sail.set('settings', s); };
+  if ($('#set-glass')) {
+    $('#set-glass').oninput = e => { const v = +e.target.value; $('#set-glass-v').textContent = v; document.documentElement.style.setProperty('--glass', String(v / 100)); };
+    $('#set-glass').onchange = async e => { s.glass = +e.target.value; await sail.set('settings', s); applyTheme(); };
+  }
   $('#set-style').onchange = async e => { s.style = e.target.value; await sail.set('settings', s); applyTheme(); renderPanel(); };
   body.querySelectorAll('.cdot').forEach(el => el.addEventListener('click', async () => { s.androidColor = el.dataset.c; await sail.set('settings', s); renderPanel(); }));
   $('#set-ads').onclick = async () => { s.blockAds = !s.blockAds; await sail.set('settings', s); renderPanel(); renderShield(); };
@@ -1710,7 +1716,86 @@ function applyTheme(dark = isDark) {
   isDark = dark;
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   document.documentElement.dataset.style = (state.settings && state.settings.style) || 'nothing';
+  const g = state.settings && Number.isFinite(state.settings.glass) ? state.settings.glass : 65;
+  document.documentElement.style.setProperty('--glass', String(Math.min(100, Math.max(0, g)) / 100));
+  if (LiquidGlass) LiquidGlass.refresh();
 }
+
+// ---------- Liquid Glass: преломление у краёв ----------
+// Для каждого размера стеклянного элемента рисуем карту смещений (та же формула, что в шейдере Android:
+// скруглённый прямоугольник, edge 18px, power 20px, ненормализованная нормаль) и подключаем её
+// в backdrop-filter через SVG feDisplacementMap. Если браузер не умеет url() в backdrop-filter — остаётся размытие.
+var LiquidGlass = (() => {
+  const SEL = '.menu, #suggest, #findbar, #toast, .modal-card';
+  const EDGE = 18, POWER = 20, SCALE = 4 * POWER; // смещение до |n|·power ≈ 40px; feDisplacementMap: S·(C−0.5)
+  const NS = 'http://www.w3.org/2000/svg';
+  let svg = null, ok = null, raf = 0;
+  const made = new Map();
+  function supported() {
+    if (ok !== null) return ok;
+    ok = !!(window.CSS && CSS.supports('backdrop-filter', 'url(#x) blur(2px)'));
+    return ok;
+  }
+  function map(w, h, r) {
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const ctx = c.getContext('2d'), img = ctx.createImageData(w, h), d = img.data;
+    const sd = (x, y) => {
+      const qx = Math.abs(x - w / 2) - w / 2 + r, qy = Math.abs(y - h / 2) - h / 2 + r;
+      return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r;
+    };
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const px = x + .5, py = y + .5, t = Math.min(1, Math.max(0, 1 + sd(px, py) / EDGE));
+      const nx = sd(px + 1, py) - sd(px - 1, py), ny = sd(px, py + 1) - sd(px, py - 1);
+      // выборка из точки c − n·t²·power ⇒ смещение −n·t²·power
+      const dx = -nx * t * t * POWER, dy = -ny * t * t * POWER, i = (y * w + x) * 4;
+      d[i] = 128 + dx / SCALE * 255; d[i + 1] = 128 + dy / SCALE * 255; d[i + 2] = 128; d[i + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+    return c.toDataURL();
+  }
+  function filterFor(w, h, r) {
+    const key = w + 'x' + h + 'r' + r;
+    if (made.has(key)) return made.get(key);
+    if (!svg) {
+      svg = document.createElementNS(NS, 'svg');
+      svg.setAttribute('width', '0'); svg.setAttribute('height', '0');
+      svg.style.cssText = 'position:absolute;width:0;height:0;pointer-events:none';
+      svg.appendChild(document.createElementNS(NS, 'defs'));
+      document.body.appendChild(svg);
+    }
+    if (made.size > 40) { svg.firstChild.replaceChildren(); made.clear(); }
+    const id = 'lg-' + key.replace(/\./g, '_');
+    const f = document.createElementNS(NS, 'filter');
+    f.setAttribute('id', id); f.setAttribute('x', '0'); f.setAttribute('y', '0');
+    f.setAttribute('width', w); f.setAttribute('height', h);
+    f.setAttribute('filterUnits', 'userSpaceOnUse'); f.setAttribute('color-interpolation-filters', 'sRGB');
+    const im = document.createElementNS(NS, 'feImage');
+    im.setAttribute('href', map(w, h, r)); im.setAttribute('x', '0'); im.setAttribute('y', '0');
+    im.setAttribute('width', w); im.setAttribute('height', h); im.setAttribute('result', 'm');
+    im.setAttribute('preserveAspectRatio', 'none');
+    const dm = document.createElementNS(NS, 'feDisplacementMap');
+    dm.setAttribute('in', 'SourceGraphic'); dm.setAttribute('in2', 'm'); dm.setAttribute('scale', SCALE);
+    dm.setAttribute('xChannelSelector', 'R'); dm.setAttribute('yChannelSelector', 'G');
+    f.append(im, dm); svg.firstChild.appendChild(f);
+    made.set(key, id);
+    return id;
+  }
+  function apply() {
+    raf = 0;
+    const on = document.documentElement.dataset.style === 'safari' && supported();
+    for (const el of document.querySelectorAll(SEL)) {
+      if (!on || el.hidden || !el.offsetWidth) { el.style.removeProperty('backdrop-filter'); continue; }
+      const w = Math.round(el.offsetWidth), h = Math.round(el.offsetHeight);
+      const r = Math.min(parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0, w / 2, h / 2);
+      if (w * h > 1600 * 1200) continue; // огромное окно — без преломления
+      const id = filterFor(w, h, Math.round(r));
+      el.style.setProperty('backdrop-filter', `url(#${id}) blur(var(--lg-blur)) saturate(1.35)`);
+    }
+  }
+  const refresh = () => { if (!raf) raf = requestAnimationFrame(apply); };
+  new MutationObserver(refresh).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'class'] });
+  return { refresh };
+})();
 sail.on.theme(dark => applyTheme(dark));
 sail.on.accent(c => document.documentElement.style.setProperty('--seed', c));
 sail.on.blocked((wcId, count) => {
